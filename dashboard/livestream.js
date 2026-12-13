@@ -169,7 +169,13 @@ setInterval(() => {
 }, 2e3);
 
 async function pipe(connect, id, res, onEnd) {
+  // A battery camera takes seconds to wake. If the phone gives up during that wait, its 'close' has
+  // already fired by the time the stream exists: count it as gone, or nobody would ever remove the
+  // viewer and the camera would stream (and be recorded) until MAX, 10 minutes.
+  let closed = false; const early = () => { closed = true; }; res.once('close', early);
   const s = await get(connect, id);
+  res.removeListener('close', early);
+  if (closed || res.destroyed || (res.socket && res.socket.destroyed)) { if (onEnd) onEnd(''); return; }   // ends after LINGER (or its warm time) like any unwatched stream
   res.writeHead(200, { 'content-type': 'video/mp4', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
   if (res.socket) res.socket.setNoDelay(true);
   // Already running: the header, then the fragments since the last keyframe; the page jumps to the live edge.
