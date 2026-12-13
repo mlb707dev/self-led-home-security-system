@@ -122,6 +122,15 @@ is nothing to compare, so only the things that need you are listed. Every Monday
 short push sums it up ("all steady", "2 things got worse" or "needs you"); tapping it opens System
 health. Each week's numbers are kept a year.
 
+### Battery watch
+
+Battery cameras are checked every minute. If one uses 6% or more in a day, your phone gets one
+alert ("battery draining fast") that lists what woke it: the camera app's own linked recordings,
+its own motion, recordings made here and live views, and names the main cause. The most common is
+the camera app's **Linked Devices**, where another camera (often the doorbell) wakes this one on
+every motion; turn it off in that camera's Device Settings. A live picture of a battery camera
+left open with nobody watching is also reported, and closed automatically.
+
 ### What fixes itself
 
 The watchdog runs every minute on its own (separate from the app) and repairs what it can:

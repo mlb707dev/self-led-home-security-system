@@ -163,6 +163,8 @@ async function warm(connect, id, ms) {
 }
 setInterval(() => {
   for (const [id, s] of pool) {
+    // a viewer whose connection died without a 'close' would hold the camera awake: drop it
+    for (const v of s.viewers) if (v.res && (v.res.destroyed || (v.res.socket && v.res.socket.destroyed))) { v.res.emit('close'); s.viewers.delete(v); }
     if ((!s.viewers.size && Date.now() > s.until) || Date.now() - s.started > MAX) { pool.delete(id); endTape(s); try { s.proc.kill('SIGTERM'); } catch {} }
     else if (s.tape && !s.viewers.size && Date.now() - s.tape.left > 5e3) endTape(s);   // everyone left: the recording ends here
   }
@@ -181,7 +183,7 @@ async function pipe(connect, id, res, onEnd) {
   // Already running: the header, then the fragments since the last keyframe; the page jumps to the live edge.
   if (s.init) { res.write(s.init); for (const f of s.gop) res.write(f); }
   startTape(s);
-  const v = { write: b => res.write(b), end: () => { try { res.end(); } catch {} } };
+  const v = { res, write: b => res.write(b), end: () => { try { res.end(); } catch {} } };
   s.viewers.add(v);
   let gone = false;
   const leave = () => { if (gone) return; gone = true; s.viewers.delete(v); s.until = Date.now() + LINGER; if (s.tape && !s.viewers.size) s.tape.left = Date.now(); if (onEnd) onEnd(s.err); };
@@ -248,4 +250,6 @@ const lastRun = new Map();
 setInterval(() => { for (const id of [...pool.keys(), ...sessions.keys()]) lastRun.set(id, Date.now()); }, 1000);
 const streaming = id => pool.has(id) || sessions.has(id) || Date.now() - (lastRun.get(id) || 0) < 10e3;
 
-module.exports = { file, pipe, warm, stop, streaming, frame, setTapeHandler, setIssueHandler, active: () => [...sessions.keys()], warmed: () => [...pool.keys()] };
+module.exports = { file, pipe, warm, stop, streaming, frame, setTapeHandler, setIssueHandler, active: () => [...sessions.keys()], warmed: () => [...pool.keys()],
+  streams: () => [...pool.values()].map(s => ({ id: s.id, name: s.name, age: Date.now() - s.started, viewers: s.viewers.size }))
+    .concat([...sessions.entries()].map(([id, s]) => ({ id, name: id, age: Date.now() - s.started, viewers: Date.now() - s.last < 25e3 ? 1 : 0, hls: true }))) };

@@ -166,6 +166,24 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
       if (d.battery != null) await problem('batt|' + d.name, d.battery <= 20, `🔋 ${d.name} battery at ${d.battery}%`, d.battery <= 5 ? 'It will stop recording soon. Charge it today.' : 'Charge it in the next few days.', false, `🔋 ${d.name} charged`, `Battery at ${d.battery}%.`,
         { state: 'low', battery: d.battery, last: d.last }, { state: 'charged', battery: d.battery });
     }
+    // A battery camera draining fast (6+ points in a day, cleared under 4): one alert that says what
+    // woke it, so the cause is known the same day instead of from a flat battery.
+    for (const b of h.drain || []) {
+      const key = 'drain|' + b.name, on = st.open[key] ? b.used >= 4 : b.used >= 6;
+      const top = b.makerLinked >= 20 ? `Most of it is the camera app's own Linked Devices: ${b.makerLinked} recordings started by another camera. Turn that off in the camera app: open the camera that triggers it (often the doorbell) → Device Settings → Linked Devices.`
+        : b.liveMin >= 10 ? `Live view kept it streaming ${b.liveMin} min.` : b.ownMin >= 30 ? `Recordings here kept it awake ${b.ownMin} min.` : 'Cold weather and short days on solar charging can also do this.';
+      await problem(key, on, `🔋 ${b.name} battery draining fast: ${b.used}% in a day`,
+        `Now ${b.level}%. Woken by: camera app linked ${b.makerLinked}, its motion ${b.makerMotion}, recordings here ${b.own} (${b.ownMin} min), live view ${b.live} (${b.liveMin} min). ${top}`,
+        false, `🔋 ${b.name} battery use is back to normal`, `${b.used}% in the last day.`);
+    }
+    // A live picture of a battery camera left open with nobody watching (the page should always
+    // close it; this catches anything that slips through): reported, and closed by the app's sweep.
+    const streams = [...(h.streams || []), ...Object.keys(st.open).filter(k => /^stream\|/.test(k) && !(h.streams || []).some(s => 'stream|' + s.name === k)).map(k => ({ name: k.slice(7), age: 0, viewers: 0, gone: true }))];
+    for (const s of streams) {
+      const cam = (h.cameras || []).find(c => c.name === s.name);
+      const key = 'stream|' + s.name, orphan = !s.gone && cam && cam.battery != null && !s.viewers && s.age > 3 * 60e3;
+      await problem(key, orphan, `📺 ${s.name} kept streaming with nobody watching`, `Open ${Math.round(s.age / 60e3)} min. That costs battery; it is closed automatically within a few minutes at most.`, false, `📺 ${s.name} stream closed`, 'Nothing is streaming from it now.');
+    }
     // Motion the camera recorded that this computer has no copy of: usually the camera's motion
     // alerts are off, snoozed or scheduled off in the maker's app, so the recorder never hears.
     for (const m of h.missed || []) {

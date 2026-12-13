@@ -573,7 +573,7 @@ http.createServer(async (req, res) => {
       for (const c of cameras) c.last = lastBy[c.name] || null; }
     let diskFreeGB = null; try { const s = fs.statfsSync(HOME); diskFreeGB = +(s.bavail * s.bsize / 1e9).toFixed(1); } catch {}
     const evs = merged().events;
-    return json(res, 200, { ok: true, contact: pushContact() || null, cameras, drive: archive.status(), cloud: cloud.status(),
+    return json(res, 200, { ok: true, contact: pushContact() || null, cameras, drain: drain24(), streams: livestream && livestream.streams ? livestream.streams() : [], drive: archive.status(), cloud: cloud.status(),
       recorder: recorder.status(), ringNeighbors: ringNeighbors.status(), missed: missedRecordings(), lastEvent: evs.length ? Math.max(...evs.map(e => e.start)) : null, diskFreeGB });
   }
   if (url.pathname === '/pair') {
@@ -1178,6 +1178,23 @@ async function sampleBatteries() {
   try { fs.writeFileSync(BATTERY_FILE + '.tmp', JSON.stringify(h)); fs.renameSync(BATTERY_FILE + '.tmp', BATTERY_FILE); } catch {}
 }
 setTimeout(sampleBatteries, 5 * 60e3); setInterval(sampleBatteries, 36e5);
+// Battery used in the last 24 h per battery camera (points dropped between hourly readings; charging
+// not subtracted) and what woke it: the maker's own linked recordings and motion, this app's
+// recordings and live views. The watchdog alerts when a camera drains fast and says why.
+function drain24() {
+  const now = Date.now(), h = readJ(BATTERY_FILE, {}), out = [];
+  const clips = labeler ? Object.values(labeler.clips()).filter(r => now - r.start < 864e5) : [];
+  for (const [name, L] of Object.entries(h)) {
+    const s = (L || []).filter(x => now - x[0] < 864e5 + 30 * 60e3).sort((a, b) => a[0] - b[0]);
+    if (s.length < 12) continue;
+    let used = 0; for (let i = 1; i < s.length; i++) if (s[i][1] < s[i - 1][1]) used += s[i - 1][1] - s[i][1];
+    const mine = clips.filter(r => r.camera === name), mins = a => Math.round(a.reduce((n, r) => n + (r.dur || 0), 0) / 60e3);
+    const own = mine.filter(r => r.own && !r.liveView), lv = mine.filter(r => r.liveView);
+    out.push({ name, used, level: s[s.length - 1][1], makerLinked: mine.filter(r => !r.own && r.kind === 'on_demand_link').length,
+      makerMotion: mine.filter(r => !r.own && !/on_demand/.test(r.kind || '')).length, own: own.length, ownMin: mins(own), live: lv.length, liveMin: mins(lv) });
+  }
+  return out;
+}
 // fromAlert: warming ahead of an alert's tap. Never for battery cameras: the recording already has
 // the camera streaming, and holding it open another minute only costs battery.
 async function warmCamera(by, ms, fromAlert) {
