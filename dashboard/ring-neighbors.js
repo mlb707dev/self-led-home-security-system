@@ -115,7 +115,7 @@ function items() {
   return readItems().filter(i => (i.time || 0) > Date.now() - 7 * 864e5).map(i => ({
     kind: 'neighbors', tag: 'Ring', source: 'Ring Neighbors', title: i.text.length > 160 ? i.text.slice(0, 157).trim() + '…' : i.text,
     detail: [CAT[i.category] || i.category, i.resolved ? 'resolved' : '', i.comments ? `${i.comments} comment${i.comments > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · '),
-    link: i.link, time: i.time, lat: i.lat, lon: i.lon, ringCategory: i.category,
+    link: i.link, time: i.time, lat: i.lat, lon: i.lon, ringCategory: i.category, ringSub: Array.isArray(i.sub) ? i.sub : [],
     // the neighbor filed it under Safety or Crime: it belongs in the safety feed even without a crime word
     topic: ['safety', 'crime'].includes(i.category) ? 'Crime' : i.category === 'lostpets' ? 'Pets' : undefined,
     quiet: i.resolved || undefined }));

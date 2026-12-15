@@ -346,7 +346,10 @@ async function build() {
   if (cfg.neighbors !== false) for (const i of ringNb.items()) {
     if (i.lat != null && cfg.lat != null) {
       i.detail = `${i.detail ? i.detail + ' · ' : ''}${(dist(cfg.lat, cfg.lon, i.lat, i.lon) / 1.609).toFixed(1)} mi away`;
-      const a = validArea(cfg.area, cfg.lat, cfg.lon); if (a && !inside(a, i.lat, i.lon)) i.quiet = true;
+      const a = validArea(cfg.area, cfg.lat, cfg.lon);
+      // gunfire and violent crime still buzz up to SERIOUS_MI outside the drawn area
+      i.serious = serious(i) || undefined;
+      if (a && !inside(a, i.lat, i.lon)) { if (i.serious && dist(cfg.lat, cfg.lon, i.lat, i.lon) <= SERIOUS_MI * 1.609) i.detail += ' · outside your area'; else i.quiet = true; }
     }
     delete i.lat; delete i.lon; items.push(i);
   }
@@ -421,7 +424,14 @@ const VIOLENT = /\b(attack\w*|bit|bitten|maul\w*)\b/i;
 // of crime or danger. Posts marked quiet (road collisions, small quakes, far fires) never buzz.
 function alertWhy(i) {
   if (i.quiet) return null;
-  return i.kind === 'alert' ? 'weather' : i.kind === 'official' && i.level === 'alert' ? 'official' : safety(i);
+  return i.kind === 'alert' ? 'weather' : i.kind === 'official' && i.level === 'alert' ? 'official' : safety(i) || i.serious || null;
+}
+// Violent crime and gunfire: words in the post, or Ring's own gunshots/explosions category
+const SERIOUS = /\b(gun\w*|shots?( were)? fired|shooting|shooter|shot (at|up|dead)|stabb\w*|knife|armed|carjack\w*|home invasion|kidnap\w*|murder\w*|homicide|assault\w*)\b/i;
+const SERIOUS_MI = 5;
+function serious(i) {
+  const m = `${i.title || ''}`.match(SERIOUS);
+  return m ? m[0].toLowerCase() : (i.ringSub || []).includes('gunshotsexplosions') ? 'gunshots' : null;
 }
 function safety(i) {
   const t = `${i.title || ''} ${i.detail || ''}`;

@@ -136,8 +136,10 @@ The home computer fetches everything, so phones never contact these sites.
    Every 2 minutes the app asks that Safari tab for the newest posts, using Safari's own sign-in (the
    app never holds the Ring password). Posts show tagged **Ring** with their category and distance;
    those the neighbor filed under Safety or Crime stay in the feed, and the ones that name a crime
-   or danger buzz phones. With a neighborhood shape drawn, only posts pinned inside it buzz; the
-   rest of Ring's wider area still shows in the feed. If reading fails for 30 minutes (signed out, Safari closed, Ring changed
+   or danger buzz phones. With a neighborhood shape drawn, only posts pinned inside it buzz, except
+   gunfire and violent crime (shooting, stabbing, armed robbery, carjacking, assault, or a post the
+   neighbor filed as gunshots/explosions), which buzz up to 5 miles from home and say "outside your
+   area"; the rest of Ring's wider area still shows in the feed. If reading fails for 30 minutes (signed out, Safari closed, Ring changed
    its site), admins get one notice. This is unofficial and may need fixing if Ring changes its site.
 7. Optional: forward local police or city alert texts from your phone (the steps are on the
    setup screen).
