@@ -1211,8 +1211,16 @@ const FAST = new Map();      // kind|camera -> last fast alert
 async function fastLook(name, jpg, rec) {
   if (!labeler) return;
   const cs = camsettings.get(name), opt = camsettings.options(cs);
+  const t0 = Date.now();
   const dets = await labeler.detectFrame(jpg).catch(() => null);
-  if (!dets) return;
+  const L = rec.looks = rec.looks || { n: 0, ms: 0, fail: 0, best: 0 };
+  L.n++; L.ms += Date.now() - t0;
+  if (!dets) { L.fail++; return; }
+  const anyPerson = Math.max(0, ...dets.filter(d => d.c === 'person').map(d => d.s));
+  L.best = Math.max(L.best, anyPerson);
+  // linked battery cameras wake on any person the detector sees (it reports from 0.4 up), with no
+  // size or zone filter: the stricter alert bar below let a person walking past the door miss them
+  if (anyPerson) rec.anyPerson = Date.now();
   // the recorder keeps going (and starts a new recording) while a person is in view
   if (dets.some(d => d.c === 'person' && d.s >= opt.min && opt.keep(d))) rec.lastPerson = Date.now();
   if (!push.count()) return;

@@ -68,6 +68,8 @@ http.createServer((req, res) => {
   if (p === '/setnote') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(`<script>caches.open('hc-open').then(c => c.put('/pending-open', new Response(JSON.stringify({ url: location.origin + ${JSON.stringify(linkFor(u.searchParams.get('id') || 'a1f0a1f0a1', u.searchParams.get('fast')))}, at: Date.now() })))).then(() => location.replace('/?scenario=note'));</script>`); }
   if (p === '/sw.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(ROOT, 'sw.js'))); }
   if (p.startsWith('/icon') || p === '/apple-touch-icon.png') { const f = path.join(ROOT, 'icons', path.basename(p)); if (fs.existsSync(f)) { res.writeHead(200); return res.end(fs.readFileSync(f)); } }
+  // HARNESS_EVENTS=<file>: a saved /api/events answer, to see a real list exactly as a phone draws it
+  if (p === '/api/events' && process.env.HARNESS_EVENTS) return json(res, 200, { ...JSON.parse(fs.readFileSync(process.env.HARNESS_EVENTS, 'utf8')), now: Date.now() });
   if (p === '/api/events') return json(res, 200, { now: Date.now(), cameras: [], events: EVENTS, total: EVENTS.length, links: {}, starred: [] });
   if (p === '/api/devices') return json(res, 200, { linked: true, v: 'test', devices: DEVICES });
   if (p === '/api/me') return json(res, 200, { name: 'Tester', role: 'admin' });

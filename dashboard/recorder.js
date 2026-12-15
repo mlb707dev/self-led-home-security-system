@@ -102,7 +102,7 @@ async function begin(dev, kind, source, prev) {
   if (cur) { cur.until = Math.max(cur.until, Date.now() + afterSecs(name, kind === 'ding') * 1000); if (kind === 'ding') cur.kind = 'ding'; return; }
   if (!wants(name)) return;
   const rec = { id, name, kind, source: kind === 'linked' ? source : null, trigger: Date.now(), until: Date.now() + afterSecs(name, kind === 'ding') * 1000, motion: kind === 'motion', proc: null, firstData: 0 };
-  if (prev) { rec.motion = prev.motion; rec.lastPerson = prev.lastPerson; rec.continued = true; }
+  if (prev) { rec.motion = prev.motion; rec.lastPerson = prev.lastPerson; rec.anyPerson = prev.anyPerson; rec.continued = true; }
   active.set(id, rec);
   try {
     const c = await connectFn();
@@ -145,7 +145,7 @@ async function begin(dev, kind, source, prev) {
 setInterval(() => {
   for (const rec of active.values()) {
     if (!rec.proc || rec.stopping) continue;
-    if (!rec.source && !rec.batteryLinked && rec.kind !== 'ding' && rec.lastPerson && rec.lastPerson >= rec.trigger) { rec.batteryLinked = true; startLinked(rec.name, rec.kind, true); }   // a person: now wake linked battery cameras
+    if (!rec.source && !rec.batteryLinked && rec.kind !== 'ding' && Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger) { rec.batteryLinked = true; rec.linkedAt = Date.now(); startLinked(rec.name, rec.kind, true); }   // a person: now wake linked battery cameras
     if (rec.source && [...active.values()].some(r => r.name === rec.source && !r.stopping)) continue;   // linked: wait for the camera that saw it
     if (!rec.firstData && Date.now() - rec.trigger > 60e3) { rec.stopping = true; try { rec.proc.kill('SIGKILL'); } catch {} continue; }   // camera never woke
     const person = rec.lastPerson && Date.now() - rec.lastPerson < PERSON_HOLD;
@@ -203,7 +203,8 @@ async function finish(rec) {
   const end = rec.stopAt || Date.now();
   if (!rec.firstFrame && (rec.clockReadings || []).length) rec.firstFrame = middle(rec.clockReadings);   // a short recording
   const start = rec.firstFrame ? Math.min(rec.firstData || Infinity, Math.max(rec.trigger - (rec.pre ? rec.pre + 10e3 : 5e3), rec.firstFrame)) : (rec.firstData || rec.trigger);
-  console.log(new Date().toISOString(), 'recorded', rec.name, rec.kind, `video from +${((start - rec.trigger) / 1000).toFixed(1)}s`, rec.source ? 'linked' : '');
+  const lk = rec.looks ? `checked ${rec.looks.n} pictures (${Math.round(rec.looks.ms / Math.max(1, rec.looks.n))} ms each${rec.looks.fail ? ', ' + rec.looks.fail + ' failed' : ''}), person ${rec.looks.best ? rec.looks.best.toFixed(2) : 'none'}${rec.linkedAt ? `, linked at +${((rec.linkedAt - rec.trigger) / 1000).toFixed(0)}s` : ''}` : '';
+  console.log(new Date().toISOString(), 'recorded', rec.name, rec.kind, `video from +${((start - rec.trigger) / 1000).toFixed(1)}s`, rec.source ? 'linked' : lk);
   const clipId = String(start) + String(Math.floor(Math.random() * 900) + 100);   // numeric, like the maker's clip ids
   const thumb = rec.file.replace(/\.mp4$/, '.jpg');
   try { await run(rec.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', String(Math.max(1.5, (rec.trigger - start) / 1000 + 1.5)), '-i', rec.file, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '5', '-y', thumb]); } catch {}
