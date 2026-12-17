@@ -6,6 +6,8 @@
 //  - drain: battery points used per day (drops only; charging is not subtracted), per camera
 //  - streams: live views that dropped or never showed a picture, and live views slower than 8 s
 //  - outages: problems the watchdog noticed; uptime counts the app, the camera hub and the computer
+//  - people: every person the maker's own recording caught must be in a recording here, on that
+//    camera and on the cameras linked to it ("Also record"); peopleMissed() lists the ones that are not
 const CAM_KINDS = ['doorbell', 'person', 'animal', 'vehicle', 'motion'];
 const SYSTEM_DOWN = ['offline', 'dash', 'hub'];   // nothing watched or recorded while one of these was open
 const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -18,6 +20,38 @@ function covered(list, a, b) {
   let total = 0, cs = null, ce = null;
   for (const [s, e] of iv) { if (cs == null || s > ce) { if (cs != null) total += ce - cs; cs = s; ce = e; } else ce = Math.max(ce, e); }
   return cs == null ? total : total + ce - cs;
+}
+
+// People the maker's recording caught that this computer has no recording of. The labeler keeps
+// per-picture detections for every clip (r.dets, pictures evenly spread over the clip). A person
+// counts as caught if any picture with them falls inside a recording here of that camera (3 s
+// either side), and for each linked camera, if one of its recordings here overlaps 10 s before to
+// 30 s after (a battery camera takes several seconds to wake). The first 5 s are not judged: the
+// maker's clip can start before this computer hears of the motion.
+// d: { clips, also(name) -> linked camera names, recordOff(name) }
+function peopleMissed(d, a, b) {
+  const all = Object.entries(d.clips || {}), out = [];
+  const own = all.map(([, r]) => r).filter(r => r && r.own && !r.liveView && r.start > a - 20 * 60e3 && r.start < b + 20 * 60e3);
+  const off = n => !!(d.recordOff && d.recordOff(n));
+  let seen = 0;
+  for (const [id, r] of all) {
+    if (!r || r.own || r.live || /on_demand/.test(r.kind || '') || r.start < a || r.start >= b || off(r.camera)) continue;
+    if (!(r.labels || {}).person || !Array.isArray(r.dets) || !r.dets.length) continue;
+    const n = r.dets.length, dur = r.dur || 30e3;
+    const min = (d.min && d.min(r.camera)) || 0.5;
+    const times = r.dets.map((f, i) => (f || []).some(x => x[0] === 'p' && x[1] >= min) ? r.start + i * dur / n : null).filter(t => t != null && t >= r.start + 5e3);
+    if (!times.length) continue;
+    seen++;
+    const cams = [r.camera, ...((d.also && d.also(r.camera)) || []).filter(c => c !== r.camera && !off(c))];
+    for (const cam of cams) {
+      const mine = own.filter(o => o.camera === cam);
+      const ok = cam === r.camera
+        ? times.some(t => mine.some(o => t >= o.start - 3e3 && t <= o.start + (o.dur || 0) + 3e3))
+        : times.some(t => mine.some(o => o.start < t + 30e3 && o.start + (o.dur || 0) > t - 10e3));
+      if (!ok) out.push({ clip: id, camera: r.camera, missing: cam, linked: cam !== r.camera, at: Math.round(times[0]) });
+    }
+  }
+  return { seen, missed: out };
 }
 
 function week(d, a, b) {
@@ -53,11 +87,13 @@ function week(d, a, b) {
   const sys = outs.filter(o => SYSTEM_DOWN.includes(String(o.key).split('|')[0]));
   const sysMs = covered(sys.map(o => [o.start, o.end]), a, b), netMs = covered(outs.filter(o => o.key === 'net').map(o => [o.start, o.end]), a, b);
   for (const o of outs) if (/^off\|/.test(o.key)) { const c = cam(o.key.slice(4)); c.down++; c.downMs += Math.min(b, o.end) - Math.max(a, o.start); }
+  const pm = peopleMissed(d, a, b);
+  for (const m of pm.missed) { const c = cam(m.missing); c.pMiss = (c.pMiss || 0) + 1; }
   const span = Math.max(1, Math.min(b, d.now) - a);
   const cams = Object.values(C).filter(c => recorded(c.name)).sort((p, q) => p.name.localeCompare(q.name)).map(c => ({
     name: c.name, ring: c.ring, caught: c.caught, missed: c.ring - c.caught, pct: c.ring ? Math.round(c.caught / c.ring * 100) : null,
     delay: r1(median(c.behind)), alert: r1(median(c.alert)), alerts: c.alert.length,
-    drain: r1(c.drain), level: c.level, drops: c.drops, nostart: c.nostart, slow: c.slow, lives: c.lives, down: c.down, downMs: c.downMs }));
+    drain: r1(c.drain), level: c.level, pMiss: c.pMiss || 0, drops: c.drops, nostart: c.nostart, slow: c.slow, lives: c.lives, down: c.down, downMs: c.downMs }));
   const allAlerts = Object.values(C).flatMap(c => c.alert), allBehind = Object.values(C).flatMap(c => c.behind);
   const ring = cams.reduce((n, c) => n + c.ring, 0), caught = cams.reduce((n, c) => n + c.caught, 0);
   return {
@@ -67,6 +103,7 @@ function week(d, a, b) {
     alertsPartial: alertsFrom > a + 6 * 36e5,
     delay: r1(median(allBehind)), ring, caught, missed: ring - caught, pct: ring ? Math.round(caught / ring * 100) : null,
     drops: cams.reduce((n, c) => n + c.drops + c.nostart, 0), slow: cams.reduce((n, c) => n + c.slow, 0), lives: cams.reduce((n, c) => n + c.lives, 0),
+    people: pm.seen, peopleMissed: pm.missed.length, peopleList: pm.missed.slice(0, 20),
     outages: outs.length, sysMs, netMs, uptime: Math.round((1 - sysMs / span) * 10000) / 100,
   };
 }
@@ -87,6 +124,11 @@ function flags(cur, prev, open) {
   const worse = (n, o, abs, rel) => base && n != null && o != null && n - o >= abs && n >= o * (1 + rel);
   // still open now (the watchdog's own missed-recordings notice is covered by the weekly line below)
   for (const o of open) if (!/^miss\|/.test(o.key)) f.push({ need: true, text: `${o.title.replace(/^\S+\s/, '')} (still open)` });
+  // a person the camera app caught that is not in a recording here always needs a look
+  if (cur.peopleMissed) {
+    const by = {}; for (const m of cur.peopleList) { const k = m.linked ? `${m.missing} (linked from ${m.camera})` : m.missing; by[k] = (by[k] || 0) + 1; }
+    f.push({ need: true, text: `${cur.peopleMissed} time${cur.peopleMissed > 1 ? 's' : ''} a person the camera app caught is missing from recordings here: ${Object.entries(by).map(([k, n]) => `${k} ${n}`).join(', ')}` });
+  }
   if (!cur.alertsPartial && !prev.alertsPartial && worse(cur.alert, prev.alert, 1, 0.25)) f.push({ text: `Alerts slower: ${s(cur.alert)} typical, was ${s(prev.alert)}` });
   for (const c of cur.cameras) {
     const p = P[c.name] || {};
@@ -118,4 +160,4 @@ function summary(card) {
   return { title, body: head.length ? head.join('. ') + more + '.' : steady };
 }
 
-module.exports = { build, summary, week, covered };
+module.exports = { build, summary, week, covered, peopleMissed };

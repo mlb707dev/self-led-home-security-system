@@ -328,7 +328,13 @@ function weekCard() {
   const outs = readJ(path.join(HOME, 'homecam', 'outages.json'), []);
   return scorecard.build({ clips: labeler ? labeler.clips() : {}, alerts: ALERTS, live: readJ(PERF_LIVE, []), battery: readJ(BATTERY_FILE, {}),
     outages: outs, open: outs.filter(o => !o.end), streams: readJ(STREAM_ISSUES, []), now: Date.now(),
-    recordOff: n => { try { return camsettings.get(n).record === false; } catch { return false; } } });
+    ...peopleOpts() });
+}
+// what peopleMissed() needs about each camera: its linked cameras, recording off, its person bar
+function peopleOpts() {
+  const g = n => { try { return camsettings.get(n); } catch { return null; } };
+  return { also: n => (g(n) || {}).also || [], recordOff: n => (g(n) || {}).record === false,
+    min: n => { const c = g(n); return c ? camsettings.options(c).min : 0.5; } };
 }
 
 // Merge the live alert log with labelled camera clips: alerts get labels and a thumbnail,
@@ -573,7 +579,7 @@ http.createServer(async (req, res) => {
       for (const c of cameras) c.last = lastBy[c.name] || null; }
     let diskFreeGB = null; try { const s = fs.statfsSync(HOME); diskFreeGB = +(s.bavail * s.bsize / 1e9).toFixed(1); } catch {}
     const evs = merged().events;
-    return json(res, 200, { ok: true, contact: pushContact() || null, cameras, drain: drain24(), streams: livestream && livestream.streams ? livestream.streams() : [], drive: archive.status(), cloud: cloud.status(),
+    return json(res, 200, { ok: true, contact: pushContact() || null, cameras, drain: drain24(), people: labeler ? scorecard.peopleMissed({ clips: labeler.clips(), ...peopleOpts() }, Date.now() - 864e5, Date.now() - 10 * 60e3).missed : [], streams: livestream && livestream.streams ? livestream.streams() : [], drive: archive.status(), cloud: cloud.status(),
       recorder: recorder.status(), ringNeighbors: ringNeighbors.status(), missed: missedRecordings(), lastEvent: evs.length ? Math.max(...evs.map(e => e.start)) : null, diskFreeGB });
   }
   if (url.pathname === '/pair') {

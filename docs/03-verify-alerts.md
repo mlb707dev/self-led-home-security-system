@@ -112,6 +112,11 @@ The same screen compares the past 7 days with the 7 before, for all cameras and 
 - **Alert speed**: typical seconds from the start of motion (the camera maker's own clip) to the phone alert.
 - **Recording starts**: typical seconds after the maker's clip began that recording started here.
 - **Missed**: motion the maker recorded that has no recording here.
+- **People missed**: a person in the maker's own recording who is in no recording here, on that
+  camera or on a camera linked to it. This is checked every minute against the last day, and each
+  one is also sent straight away as an alert ("Person at … not recorded here"), so a gap is known
+  the same day. It needs the maker's own recordings to compare against; once you stop paying for
+  them, this check has nothing to compare and stays at zero.
 - **Battery/day**: points used per day from the hourly battery log (charging is not subtracted).
 - **Live issues**: live views that dropped, never showed a picture, or took over 8 seconds.
 - **Outages and uptime**: problems noticed, time the app or home computer was down, internet down.

@@ -22,6 +22,12 @@ const WORK = path.join(DIR, 'recording');
 const MAX = (+process.env.HOMECAM_RECORD_MAX_MIN || 10) * 60e3;            // longest single recording, while a person is in view
 const PLAIN_MAX = Math.min(MAX, (+process.env.HOMECAM_RECORD_PLAIN_MIN || 5) * 60e3);   // longest with no person seen in the last 2 minutes
 const PERSON_HOLD = 30e3;          // a person seen this recently counts as motion still going on
+// Ring-style cameras report motion as a fixed 30 s on/off pulse whatever is happening, while the
+// maker's own clip runs 90 s or more: a recording here runs at least this long from the motion, or
+// a person who walks up late in the maker's clip is in no recording here at all. Battery cameras
+// too: the maker's own recording has them awake for that long anyway. Linked recordings already
+// run as long as the camera that started them.
+const MIN_REC = (+process.env.HOMECAM_RECORD_MIN_S || 95) * 1000;
 const MIN_BYTES = 60e3;            // anything smaller never got real video
 const DOORBELL_AFTER = 30;         // seconds kept after a doorbell press, at least
 
@@ -148,11 +154,13 @@ setInterval(() => {
     if (!rec.source && !rec.batteryLinked && rec.kind !== 'ding' && Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger) { rec.batteryLinked = true; rec.linkedAt = Date.now(); startLinked(rec.name, rec.kind, true); }   // a person: now wake linked battery cameras
     if (rec.source && [...active.values()].some(r => r.name === rec.source && !r.stopping)) continue;   // linked: wait for the camera that saw it
     if (!rec.firstData && Date.now() - rec.trigger > 60e3) { rec.stopping = true; try { rec.proc.kill('SIGKILL'); } catch {} continue; }   // camera never woke
-    const person = rec.lastPerson && Date.now() - rec.lastPerson < PERSON_HOLD;
+    const seenAt = Math.max(rec.lastPerson || 0, rec.anyPerson || 0);   // any person the detector sees holds the recording open
+    const person = seenAt && Date.now() - seenAt < PERSON_HOLD;
     const plainCap = rec.firstData && Date.now() - rec.firstData > PLAIN_MAX && !(rec.lastPerson && Date.now() - rec.lastPerson < 2 * 60e3);
     if (person && !plainCap) { rec.until = Math.max(rec.until, Date.now() + afterSecs(rec.name) * 1000); continue; }
     // the "after" time counts from real video too: the camera's wake-up doesn't eat into it
-    const minEnd = rec.firstData ? rec.firstData + afterSecs(rec.name, rec.kind === 'ding') * 1000 : Infinity;
+    const minEnd = rec.firstData ? Math.max(rec.firstData + afterSecs(rec.name, rec.kind === 'ding') * 1000,
+      !rec.source ? rec.trigger + MIN_REC : 0) : Infinity;
     if (plainCap || (!rec.motion && Date.now() > rec.until && Date.now() > minEnd)) { rec.stopping = true; try { rec.stopAt = Date.now(); rec.proc.stdin.write('q'); } catch {} setTimeout(() => { try { rec.proc.kill('SIGKILL'); } catch {} }, 10e3); }
   }
 }, 1000);

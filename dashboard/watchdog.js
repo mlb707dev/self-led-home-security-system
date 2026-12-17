@@ -184,6 +184,18 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
       const key = 'stream|' + s.name, orphan = !s.gone && cam && cam.battery != null && !s.viewers && s.age > 3 * 60e3;
       await problem(key, orphan, `📺 ${s.name} kept streaming with nobody watching`, `Open ${Math.round(s.age / 60e3)} min. That costs battery; it is closed automatically within a few minutes at most.`, false, `📺 ${s.name} stream closed`, 'Nothing is streaming from it now.');
     }
+    // A person the camera maker's own recording caught that is not in a recording here, on that
+    // camera or a camera linked to it: told at once, one alert per incident, any time of day.
+    st.people = (st.people || []).filter(k => Number(k.split('|')[2]) > now - 2 * 864e5);
+    const fresh = (h.people || []).filter(m => !st.people.includes(`${m.clip}|${m.missing}|${m.at}`));
+    if (fresh.length) {
+      const first = fresh[0], when = at(first.at);
+      const names = [...new Set(fresh.map(m => m.linked ? `${m.missing} (linked)` : m.missing))].join(', ');
+      if (await notify(`🎥 Person at ${first.camera} not recorded here`, `The camera app caught a person at ${when}, but there is no recording of it here on ${names}. The camera app still has its own copy. This has been logged for a fix.`, true, first.camera)) {
+        for (const m of fresh) st.people.push(`${m.clip}|${m.missing}|${m.at}`);
+        outage('people|' + first.camera, true, `Person at ${first.camera} not recorded here`, `${when}: ${names}`); outage('people|' + first.camera, false);
+      }
+    }
     // Motion the camera recorded that this computer has no copy of: usually the camera's motion
     // alerts are off, snoozed or scheduled off in the maker's app, so the recorder never hears.
     for (const m of h.missed || []) {
