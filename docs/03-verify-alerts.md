@@ -58,8 +58,8 @@ Linked cameras (Camera settings → also record) each get their own card in Rece
 
 This works whether the app was closed or already open in the background. While a tapped alert is being looked up, the
 screen says "Opening alert…" instead of showing the dashboard. Opening the app from its
-icon always lands on the dashboard. If you have a camera alert from the past 12 hours that you have
-not opened yet, a small bar at the top says so: tap **View** to open it, or × to dismiss. It is offered
+icon always lands on the dashboard. If you have an alert from the past 12 hours (camera or
+neighborhood) that you have not opened yet, a small bar at the top says so: tap **View** to open it, or × to dismiss. It is offered
 once per alert on each phone, and opening an alert (from a tap or from Alert history) marks it opened.
 Once an alert has opened, the app checks a few seconds later that it is still showing it, and opens it again if something took it away before you touched the screen.
 

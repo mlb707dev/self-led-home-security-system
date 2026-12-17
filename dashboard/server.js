@@ -802,7 +802,8 @@ http.createServer(async (req, res) => {
   if (url.pathname === '/api/alerts/unseen') {
     const who = me.name || '', now = Date.now();
     const lastOpened = Math.max(0, ...ALERTS.filter(x => x.opened && x.opened[who]).map(x => x.at));
-    const a = who && ALERTS.find(x => !x.held && x.camera && ['doorbell', 'person', 'vehicle', 'animal', 'motion'].includes(x.kind) && (x.to || []).includes(who) && !(x.opened && x.opened[who])
+    // Any alert that reached this phone (camera or neighborhood), except test alerts.
+    const a = who && ALERTS.find(x => !x.held && x.kind !== 'test' && !/^(✅ )?test/i.test(x.title || '') && (x.to || []).includes(who) && !(x.opened && x.opened[who])
       && now - x.at < 12 * 3600e3 && x.at > lastOpened);
     return json(res, 200, { alert: a ? { id: a.id, at: a.at, title: a.title } : null });
   }
