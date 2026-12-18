@@ -675,7 +675,7 @@ function renderCam(name) {
   wire(); paintAlertCard();
   { const h = document.querySelector('.hero'); if (h) zoomable(h, h, () => h.querySelector('video, img'), name, { doubleTap:true }); }
   // Live starts by itself when a camera is opened (unless it was stopped on this visit).
-  if (d.id && d.online !== false && S.liveOff !== name && !(S.focus && S.focus.play && S.focus.camera === name)) setTimeout(() => { if (route() === name) startLive(d.id); }, 0);
+  if (d.id && d.online !== false && S.liveOff !== name && !(S.focus && (S.focus.play || S.focus.noLive) && S.focus.camera === name)) setTimeout(() => { if (route() === name) startLive(d.id); }, 0);
 }
 function sirenSlot(name) {
   const s = sirenFor(name); if (!s) return '';
@@ -2453,20 +2453,22 @@ async function showAlert(a, again) {
   fetch('/api/alerts/opened', { method:'POST', headers:{ 'content-type':'application/json' }, body: JSON.stringify({ id: a.id }) }).catch(() => {});   // opened: never opened again by itself
   closeMenu(true); document.querySelectorAll('.sheetbg').forEach(x => x.remove());
   // A camera alert opens what was recorded then, whenever it is tapped: the alert's own recording
-  // plays from its start over that camera's page. If it is still being recorded, the camera shows
-  // live meanwhile and the recording opens by itself once it is ready.
+  // plays from its start over that camera's page. Live only while that recording is still being
+  // made (or, under 2 minutes after the alert, before it is listed); the recording then opens by
+  // itself once ready. An older alert with no recording found opens the camera page without live.
   if (a.camera && ALERT_ICON[a.kind] && a.kind !== 'around' && a.kind !== 'test' && a.kind !== 'system') {
     S.focus = { camera: a.camera, at: a.at, title: a.title || '', kind: a.kind, clip: a.clip || null, auto: true };
     if (!(S.devices || []).length || !S.events) await load();
-    const e = focusEvent();
-    if (!(e && e.end && e.end > e.start)) { S.liveVia = 'alert'; return openLive(a.camera); }
+    const e = focusEvent(), making = e && !(e.end && e.end > e.start);
+    if (making || (!e && Date.now() - a.at < 120e3)) { S.liveVia = 'alert'; return openLive(a.camera); }
+    if (!e) { S.focus.noLive = true; S.view = null; S.edit = false; window.scrollTo(0, 0); if (route() === a.camera) render(); else go(a.camera); return; }
     S.focus.play = true;   // the recording is ready: no live view underneath it
     S.view = null; S.edit = false; window.scrollTo(0, 0);
     if (route() === a.camera) render(); else go(a.camera);
     return;
   }
   if (a.camera && a.kind === 'system') {   // camera down, back up, battery: what happened, on its page
-    S.focus = { camera: a.camera, at: a.at, title: a.title || '', body: a.body || '', kind: 'system', info: a.info || {} };
+    S.focus = { camera: a.camera, at: a.at, title: a.title || '', body: a.body || '', kind: 'system', info: a.info || {}, noLive: true };   // never wakes the camera (a battery alert went live on the draining camera)
     if (!(S.devices || []).length) await load();
     S.view = null; S.edit = false; window.scrollTo(0, 0);
     if (route() === a.camera) render(); else go(a.camera);
@@ -2528,7 +2530,8 @@ function hashView() {
   return true;
 }
 $('home').onclick = goHome; $('home').onkeydown = e => { if (e.key === 'Enter') goHome(); };
-window.addEventListener("hashchange", () => { if (hashView()) return; stopTalk(); stopLiveStream(); S.edit = false; S.view = null; S.liveOn = null; S.liveOff = null; S.shown = 60; S.type = 'all'; window.scrollTo(0, 0); S.snapAt = Date.now(); restart(); });
+window.addEventListener("hashchange", () => { if (hashView()) return; if (S.focus && route() !== S.focus.camera) S.focus.noLive = false;   // only the alert's own opening skips live
+  stopTalk(); stopLiveStream(); S.edit = false; S.view = null; S.liveOn = null; S.liveOff = null; S.shown = 60; S.type = 'all'; window.scrollTo(0, 0); S.snapAt = Date.now(); restart(); });
 // Semi-live pictures: while the app is open, each camera's picture is refreshed every 15
 // seconds (battery cameras every 30, decided on the home computer). The new picture loads in
 // the background and swaps in only once it has arrived, so nothing flickers.

@@ -192,6 +192,8 @@ function body(req, max, cb) {
   req.on('end', () => { let j; try { j = JSON.parse(b); } catch { j = null; } cb(j); });
 }
 let failures = [];   // timestamps of failed pairing attempts (global brute-force brake)
+let pairFails = [];  // the same, kept a day for the self-checks (selfcheck.js)
+const pairFail = now => { failures.push(now); pairFails = pairFails.filter(t => now - t < 864e5).concat(now).slice(-500); };
 const LOCKED_PAGE = `<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Locked</title><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><body style="margin:0;display:grid;place-items:center;height:100vh;background:#0f1115;color:#e9ecf1;font:16px -apple-system,sans-serif;text-align:center">
 <div><div style="font-size:44px">🔒</div><h2>This dashboard is locked</h2><p style="color:#9aa3b2;max-width:320px">Open your private pairing link on this device once to unlock it.</p></div>`;
@@ -223,6 +225,7 @@ if (live && process.env.HOMECAM_LABELS !== '0') { try { labeler = require('./lab
 const archive = require('./archive');
 const recorder = require('./recorder');
 const stillspots = require('./stillspots');
+const { selfcheck } = require('./selfcheck');
 const cloud = require('./cloud');
 // This computer's own recordings (motion / doorbell → clip), unless HOMECAM_RECORD=0.
 // Live views are recorded too (livestream.js) and kept as "Live view" recordings in Activity.
@@ -512,7 +515,7 @@ http.createServer(async (req, res) => {
     if (failures.length >= 5) { res.writeHead(429); return res.end('Too many attempts. Wait a minute.'); }
     const u = readUsers(), h = sha(url.searchParams.get('c') || ''), inv = u.invites.find(i => same(i.hash, h));
     if (!inv) {
-      failures.push(now);
+      pairFail(now);
       res.writeHead(403, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(LOCKED_PAGE.replace('Open your private pairing link on this device once to unlock it.', 'This invite link has expired or was already used. Ask for a new one.'));
     }
@@ -578,17 +581,27 @@ http.createServer(async (req, res) => {
     } catch {}
     { const lastBy = {}; for (const e of merged().events) if (!lastBy[e.camera] || e.start > lastBy[e.camera]) lastBy[e.camera] = e.start;
       for (const c of cameras) c.last = lastBy[c.name] || null; }
+    // the app's own behaviour (selfcheck.js): alert storms, empty person alerts, long empty recordings,
+    // slow checks, failing recordings, battery cameras woken too often, pairing attempts, memory
+    let self = []; try {
+      const optBy = new Map(), labelsOf = c => {
+        if (!optBy.has(c.camera)) { let o = null; try { o = stillspots.wrap(c.camera, camsettings.options(camsettings.get(c.camera))); } catch {} optBy.set(c.camera, o); }
+        const o = optBy.get(c.camera); return (o && labeler.relabel(c, o)) || c.labels || {};
+      };
+      self = selfcheck({ now: Date.now(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
+        labelsOf, battery: cameras.filter(c => c.battery != null).map(c => c.name), recErrors: recorder.status().errors || [], pairFails, cloud: cloud && cloud.status ? cloud.status() : null, rssMB: Math.round(process.memoryUsage().rss / 1e6) });
+    } catch (e) { console.log(new Date().toISOString(), 'selfcheck failed', String(e.message || e).slice(0, 120)); }
     let diskFreeGB = null; try { const s = fs.statfsSync(HOME); diskFreeGB = +(s.bavail * s.bsize / 1e9).toFixed(1); } catch {}
     const evs = merged().events;
     return json(res, 200, { ok: true, contact: pushContact() || null, cameras, drain: drain24(), people: labeler ? scorecard.peopleMissed({ clips: labeler.clips(), ...peopleOpts() }, Date.now() - 864e5, Date.now() - 10 * 60e3).missed : [], streams: livestream && livestream.streams ? livestream.streams() : [], drive: archive.status(), cloud: cloud.status(),
-      recorder: recorder.status(), ringNeighbors: ringNeighbors.status(), missed: missedRecordings(), lastEvent: evs.length ? Math.max(...evs.map(e => e.start)) : null, diskFreeGB });
+      self, recorder: recorder.status(), ringNeighbors: ringNeighbors.status(), missed: missedRecordings(), lastEvent: evs.length ? Math.max(...evs.map(e => e.start)) : null, diskFreeGB });
   }
   if (url.pathname === '/pair') {
     const now = Date.now();
     failures = failures.filter(t => now - t < 60000);
     if (failures.length >= 5) { res.writeHead(429); return res.end('Too many attempts. Wait a minute.'); }
     if (!same(url.searchParams.get('k') || '', KEY)) {
-      failures.push(now);
+      pairFail(now);
       res.writeHead(403, { 'content-type': 'text/html; charset=utf-8' }); return res.end(LOCKED_PAGE);
     }
     res.writeHead(303, { location: '/', 'set-cookie': `${COOKIE}=${SESSION}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000` });

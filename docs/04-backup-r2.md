@@ -69,13 +69,14 @@ There is no charge for downloads, the first 10 GB per month is free, and storage
 Offsite comes **first**: every clip is sent the moment it lands on the camera computer, before labelling and before the archive drive. If the computer is stolen or burns, the clips are already out.
 
 - `recent/<id>.hce`: every clip, removed after **30 days**.
-- `keep/<id>.hce`: people, vehicles and doorbell presses, removed after **12 months**. Copied once labels arrive.
+- `keep/<id>.hce`: people, vehicles and doorbell presses, removed after **12 months**. Once labels arrive, the storage service copies the clip over from `recent/` itself (nothing is sent again) and the `recent/` copy is removed, so no clip is stored twice.
 - `star/<id>.hce`: recordings someone starred (⭐ in the player), kept until they are unstarred, however old.
 - `thumb/<id>.hce`: each backed-up clip's picture for the Activity list, removed with its last clip copy.
 - `settings/latest.hcs` (plus a dated copy kept 30 days): the app's settings, people and their sign-in links, phones' notification subscriptions, Around you, alert and outage history, and the list of recordings. Sent hourly when something changed (or **Back up settings now**). Never the camera hub's own login, since a new hub has its own.
 - **Encrypted on the computer** (AES-256-GCM) before upload, so the provider only stores ciphertext. The key lives on the camera computer. Without it, nobody can open the backups.
 - **Paced, so it never fills your internet upload.** Clips go out at about 2 Mbit/s (`cloudUploadKbps` in [tuning](06-tuning.md)), and at a quarter of that while someone is watching live or playing a recording. Sending at full speed right after motion made live view and playback stall on the phone, and Wi-Fi cameras that also send to their maker's cloud (Ring, for one) dropped their own picture to low resolution. Set it to roughly a third of your measured upload speed.
-- **100 GB ceiling.** If the next upload would cross it, sending stops and the owner gets one notification; nothing is deleted early.
+- **Big recordings go up in 16 MB pieces**, each retried on its own (4 tries), so one dropped connection doesn't restart a 200 MB upload; an unfinished upload is cleared off the service.
+- **100 GB ceiling.** Over 90% full, the oldest everyday clips (`recent/` only: no person, vehicle or doorbell) are removed from the backup down to 85%, so new recordings always go out. Long-term and starred copies are never removed, and the clips stay on the computer and drive. If that ever removes clips under a week old, the owner is told once: the ceiling is too small for the home (raising it adds to the storage bill).
 - Works with any S3-compatible storage (R2, Backblaze B2, S3). No extra software to install.
 
 Setup: create the bucket and its **Object Read & Write** key as above, then in the app open **☰ → Recordings and backups** and paste the endpoint (for R2: `https://<account id>.r2.cloudflarestorage.com`), bucket name, access key ID and secret. The app sends a test file before saving, and the key is stored only on the camera computer.

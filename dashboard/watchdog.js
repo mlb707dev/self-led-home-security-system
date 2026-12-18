@@ -197,6 +197,9 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
         outage('people|' + first.camera, true, `Person at ${first.camera} not recorded here`, `${when}: ${names}`); outage('people|' + first.camera, false);
       }
     }
+    // The app's own behaviour (selfcheck.js in the app): one alert when a check starts failing, one
+    // when it clears, like everything above. Not urgent: never wakes anyone at night.
+    for (const f of h.self || []) await problem(f.key, f.on, f.title, f.body, false, f.okTitle, f.okBody);
     // Motion the camera recorded that this computer has no copy of: usually the camera's motion
     // alerts are off, snoozed or scheduled off in the maker's app, so the recorder never hears.
     for (const m of h.missed || []) {
@@ -214,7 +217,7 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
       // 30 minutes while there are errors. A slow or dropped upload that is retried and lands isn't.
       const stuck = !!h.cloud.lastError && ((h.cloud.stuckSince && now - h.cloud.stuckSince > 60 * 60e3) || (!h.cloud.stuckSince && st.cloudErr && now - st.cloudErr > 30 * 60e3) || (h.cloud.lastUpload && now - h.cloud.lastUpload > 30 * 60e3 && st.cloudErr && now - st.cloudErr > 30 * 60e3));
       st.cloudErr = h.cloud.lastError ? st.cloudErr || now : 0;
-      await problem('cloud', stuck, '☁️ Offsite backup is failing', String(h.cloud.lastError || '').slice(0, 140), false);
+      await problem('cloud', stuck, '☁️ Offsite backup is failing', `${String(h.cloud.lastError || '').slice(0, 140)}. Retried automatically (big recordings in 16 MB pieces, each tried again on its own); every recording stays on this computer and the drive meanwhile. You'll hear when it is sending again.`, false);
     }
     // Self-repair of the camera link: the hub answers but every camera reads offline for 10 minutes
     // (at most once an hour), or no camera event for 12 hours (at most every 6 hours): restart the hub.

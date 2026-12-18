@@ -46,9 +46,11 @@ Every camera alert names its camera in the title ("🔔 Doorbell at Porch", "�
 
 - **Doorbell, person, vehicle, animal or motion**: the recording of that exact event plays from
   its start, however long ago the alert came, over that camera's page (closing it leaves a card
-  to watch it again). If the camera is still recording it, the camera shows live meanwhile and
-  the recording opens by itself as soon as it is ready. The same happens from Alert history.
-- **Camera down, back up or low battery**: that camera's page, with a card saying since when,
+  to watch it again). Live view only while that recording is still being made: the camera shows
+  live meanwhile and the recording opens by itself as soon as it is ready. An older alert with no
+  recording opens the camera page without going live. The same happens from Alert history.
+- **Camera down, back up, low battery or draining**: that camera's page (never live, so a battery
+  alert doesn't wake the camera), with a card saying since when,
   why (battery flat, unreachable, not answering), its battery, its last recording, and how it is
   right now. A camera counts as down after 5 minutes unreachable, or a wired camera after 10 minutes
   of not answering with no recording since (its still pictures can fail while it records fine).
@@ -146,7 +148,20 @@ The watchdog runs every minute on its own (separate from the app) and repairs wh
 - No camera event for 12 hours: the hub is restarted (at most every 6 hours), and you are told.
 - Internet at home dropping (for example a satellite link): kept in System health from when it went down, and when it is back your phone gets "🌐 Internet is back" with how long it was down (phones can't be reached while it is down; for that, use the Outside check above).
 - The home computer itself off (power cut, shut down, crash): when it starts again the watchdog records the whole gap as an outage and your phone gets "🖥️ Home computer is back on" with how long it was off. So the monthly recap is complete without the outside service's own report.
-- A backup upload that fails is retried on its own; the recording drive and disk are trimmed automatically.
+- A backup upload that fails is retried on its own (big recordings in 16 MB pieces); the backup trims its oldest everyday clips before it fills; the recording drive and disk are trimmed automatically.
+
+The watchdog also watches how the app itself behaves (`self` in the health report), one alert when
+something starts and one when it clears:
+
+- 📣 4 or more alerts from one camera in 30 minutes.
+- 👻 2 or more person alerts in a day where neither the recording here nor the camera app's own shows a person.
+- ⏱️ 3 or more nearly 10-minute recordings in two hours with nobody in them.
+- 🐢 Picture checks slower than 0.7 s in 3 or more recordings in an hour.
+- 🎞️ 3 or more recordings in an hour that dropped, came to nothing or could not start.
+- 🔋 A battery camera woken 6 or more times in two hours by linked recordings, with what woke it.
+- 🔐 5 or more wrong pairing or invite links in a day.
+- ☁️ The backup removing clips under a week old to stay under its ceiling.
+- 🧠 The app using over 1.5 GB of memory.
 
 ### Monthly recap by email
 

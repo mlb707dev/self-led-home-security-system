@@ -1,0 +1,101 @@
+// Self-checks: the app watching its own behaviour, not just whether things are up. Each check is a
+// flag the watchdog turns into one alert when it starts and one when it clears (watchdog.js
+// problem()). Found the hard way: a parked car read as a person sent six alerts in 45 minutes, a
+// new rule woke a battery camera 11 times in two hours, a slow detector missed a person. Pure:
+// everything comes in through d, so it can be tested with made-up data.
+//
+// d = {
+//   now,
+//   alerts:    [{ kind, camera, at, held, sent }]            alert history, newest first or any order
+//   clips:     [{ camera, start, dur, own, kind, live, labeled, labels, woke, looks }]
+//   labelsOf:  clip -> labels under the camera's current settings (zones, still spots)
+//   battery:   [camera names that run on batteries]
+//   recErrors: [{ t, name, what }]                          recorder: stream ended early, empty, could not start
+//   pairFails: [times]                                       wrong pairing or invite links
+//   rssMB:     dashboard memory
+// }
+const CAM_ALERTS = ['person', 'animal', 'vehicle', 'motion'];
+const MIN = 60e3, HOUR = 36e5;
+
+function selfcheck(d) {
+  const now = d.now || Date.now(), out = [];
+  const flag = (key, on, title, body, okTitle, okBody) => out.push({ key, on: !!on, title, body, okTitle, okBody });
+  const clips = d.clips || [], alerts = (d.alerts || []).filter(a => a && !a.held && a.camera);
+  const labels = c => (d.labelsOf ? d.labelsOf(c) : c.labels) || {};
+  const time = t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const cams = [...new Set([...clips.map(c => c.camera), ...alerts.map(a => a.camera), ...(d.battery || [])].filter(Boolean))];
+
+  for (const cam of cams) {
+    // 1. Alert storm: 4+ camera alerts from one camera in 30 minutes (clears under 2).
+    const recent = alerts.filter(a => a.camera === cam && CAM_ALERTS.includes(a.kind) && now - a.at < 30 * MIN);
+    flag('storm|' + cam, recent.length >= 4, `📣 ${cam} sent ${recent.length} alerts in 30 minutes`,
+      `Something keeps setting it off (${[...new Set(recent.map(a => a.kind))].join(', ')}). If nobody is there, the detector may be fooled by something in view; it is being watched here and logged.`,
+      `📣 ${cam} alerts are back to normal`, 'Fewer than 2 in the last 30 minutes.');
+
+    // 2. Person alerts with nobody in the recording: neither the recording here nor the camera
+    // maker's own clip shows a person (checked once the recording has been looked at, 15 min on).
+    const empty = alerts.filter(a => a.camera === cam && a.kind === 'person' && now - a.at < 24 * HOUR && now - a.at > 15 * MIN).filter(a => {
+      const near = clips.filter(c => c.camera === cam && !c.live && c.start <= a.at + 2 * MIN && c.start + (c.dur || 0) >= a.at - 10e3);
+      const ours = near.filter(c => c.own && c.labeled);
+      if (!ours.length) return false;   // nothing looked at yet: no verdict
+      return !near.some(c => labels(c).person);
+    });
+    flag('empty|' + cam, empty.length >= 2, `👻 ${empty.length} person alerts at ${cam} with nobody in the recording`,
+      `At ${empty.slice(0, 6).map(a => time(a.at)).join(', ')}: neither the recording here nor the camera app's own shows a person. Something in view is fooling the detector; a "person" that never moves is learned and ignored after 3 minutes.`,
+      `👻 ${cam} person alerts match the recordings again`, 'Every person alert in the last day had a person in its recording.');
+
+    // 3. Recordings held open with nobody in them: 3+ recordings here of 9.5 minutes or more in two
+    // hours with no person (something kept them going: a battery camera stays awake all that time).
+    const held = clips.filter(c => c.camera === cam && c.own && c.labeled && !c.live && now - c.start < 2 * HOUR && (c.dur || 0) >= 570e3 && !labels(c).person);
+    flag('held|' + cam, held.length >= 3, `⏱️ ${cam} kept recording with nobody there`,
+      `${held.length} recordings of nearly 10 minutes in two hours, none with a person in them (from ${held.map(c => time(c.start)).slice(0, 5).join(', ')}).`,
+      `⏱️ ${cam} recordings are normal length again`, 'No long empty recordings in the last two hours.');
+
+    // 4. Slow live checks: 3+ recordings in an hour where each picture took over 0.7 s (a person
+    // can be missed; linked cameras are then woken anyway).
+    const slow = clips.filter(c => c.camera === cam && c.own && c.looks && now - c.start < HOUR && c.looks.n >= 5 && c.looks.ms > 700);
+    flag('slow|' + cam, slow.length >= 3, `🐢 ${cam} picture checks are slow`,
+      `${slow.length} recordings in the last hour took as long as ${Math.max(...slow.map(c => c.looks.ms), 0)} ms a picture (normally about 100-300). The computer may be overloaded.`,
+      `🐢 ${cam} picture checks are back to speed`, 'Normal speed in the last hour.');
+
+    // 5. Recordings failing: 3+ in an hour that ended early, came to nothing or could not start.
+    const fails = (d.recErrors || []).filter(e => e.name === cam && now - e.t < HOUR);
+    flag('recfail|' + cam, fails.length >= 3, `🎞️ ${cam} recordings are failing`,
+      `${fails.length} in the last hour: ${[...new Set(fails.map(e => e.what))].join(', ')}. Usually weak Wi-Fi at the camera; each is retried.`,
+      `🎞️ ${cam} is recording normally again`, 'No failed recordings in the last hour.');
+
+    // 6. Battery camera woken too often by its links: 6+ linked recordings in two hours.
+    if ((d.battery || []).includes(cam)) {
+      const woke = clips.filter(c => c.camera === cam && c.own && c.kind === 'on_demand_link' && now - c.start < 2 * HOUR);
+      const why = {};
+      for (const w of woke) {
+        const src = clips.find(c => c.own && c.woke && c.camera !== cam && Math.abs(c.start - w.start) < 3 * MIN && c.start <= w.start);
+        const k = src ? src.camera + ': ' + src.woke : 'unknown'; why[k] = (why[k] || 0) + 1;
+      }
+      flag('wakes|' + cam, woke.length >= 6, `🔋 ${cam} woken ${woke.length} times in two hours`,
+        `By linked recordings (${Object.entries(why).map(([k, n]) => `${k} ${n}`).join(', ')}). Each wake costs battery.`,
+        `🔋 ${cam} wake-ups are back to normal`, 'Fewer than 6 in the last two hours.');
+    }
+  }
+
+  // 7. Security: repeated wrong pairing or invite links (5+ in a day).
+  const pf = (d.pairFails || []).filter(t => now - t < 24 * HOUR);
+  flag('pairing', pf.length >= 5, `🔐 ${pf.length} wrong pairing attempts today`,
+    `Someone opened this app's pairing or invite page with a wrong or used link ${pf.length} times in the last day (latest ${pf.length ? time(Math.max(...pf)) : ''}). Attempts are slowed after 5 a minute. If this was not you or your household, make a new pairing key.`,
+    '🔐 Pairing attempts have stopped', 'None in the last day.');
+
+  // 8. Offsite backup trimming recordings under a week old to stay under its ceiling: the ceiling is
+  // too small for how much this home records (the owner decides whether to raise it; it costs money).
+  const t = d.cloud && d.cloud.trimmed;
+  flag('cloudcap', !!(t && now - t.at < 24 * HOUR && now - t.newest < 7 * 24 * HOUR), '☁️ Offsite backup is full: oldest everyday clips are being removed early',
+    `To keep sending new recordings, the backup removed ${t ? t.n : 0} everyday clips (no person, vehicle or doorbell), the newest from ${t && t.newest ? new Date(t.newest).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}. People, vehicles, doorbell and starred recordings are never removed. A higher ceiling keeps everyday clips the full 30 days; that is your call, as it adds to the storage bill.`,
+    '☁️ Offsite backup has room again', 'No early removals in the last day.');
+
+  // 9. Efficiency: the app itself using a lot of memory (leaks show up as steady growth).
+  flag('memory', d.rssMB > 1500, `🧠 Home security app is using ${d.rssMB} MB of memory`,
+    'Much more than usual (a few hundred MB). It keeps working; it will be restarted overnight if it keeps growing.',
+    '🧠 App memory is back to normal', `${d.rssMB} MB now.`);
+  return out;
+}
+
+module.exports = { selfcheck };

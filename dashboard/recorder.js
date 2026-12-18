@@ -34,6 +34,8 @@ const DOORBELL_AFTER = 30;         // seconds kept after a doorbell press, at le
 let connectFn = null, camsettings = null, onClip = null, hooks = {}, attachedTo = null;
 const FRAME_SECS = MAX / 1000;        // look at a picture every second for the whole recording (a person can walk up well after the first motion)
 let lastError = null, made = 0, lastClip = null;
+const recErrors = [];   // { t, name, what } for the last day (selfcheck.js)
+function recError(name, what) { const now = Date.now(); recErrors.push({ t: now, name, what }); while (recErrors.length && now - recErrors[0].t > 864e5) recErrors.shift(); }
 const WARM_FILE = path.join(DIR, 'warm-cameras.json');   // cameras whose hub prebuffer this app switched on
 let warmOn = {}; try { warmOn = JSON.parse(fs.readFileSync(WARM_FILE, 'utf8')); } catch {}
 const active = new Map();          // camera id -> recording
@@ -145,12 +147,14 @@ async function begin(dev, kind, source, prev) {
         // The stream dropped before the recording was due to end (a battery camera on weak Wi-Fi
         // streamed 19 s and the recording came to nothing): open it again while it is still wanted.
         const wanted = rec.source ? [...active.values()].some(r => r.name === rec.source && !r.stopping) : (rec.motion || Date.now() < rec.until || Date.now() < rec.trigger + MIN_REC);
+        recError(name, 'stream ended early');
         console.log(new Date().toISOString(), 'stream ended early', name, `after ${rec.firstData ? ((Date.now() - rec.firstData) / 1000).toFixed(0) + 's of video' : 'no video'}`, wanted ? `(retry ${(rec.tries || 0) + 1})` : '(no longer needed)', (err || '').trim().slice(-120));
         if (wanted) setTimeout(() => { if (active.has(id)) return; begin(dev, rec.kind, rec.source, rec).catch(() => {}); }, 1000);
       }
     });
   } catch (e) {
     active.delete(id); lastError = `${name}: ${String(e.message || e).slice(0, 160)}`;
+    recError(name, 'could not start');
     console.log(new Date().toISOString(), 'recording could not start', name, kind, String(e.message || e).slice(0, 160));
   }
 }
@@ -251,7 +255,7 @@ function clockFirstFrame(rec, proc) {
 async function finish(rec) {
   active.delete(rec.id);
   let size = 0; try { size = fs.statSync(rec.file).size; } catch {}
-  if (size < MIN_BYTES) { fs.rmSync(rec.file, { force: true }); if (rec.err) lastError = `${rec.name}: ${rec.err.trim().slice(0, 160)}`; console.log(new Date().toISOString(), 'recording empty', rec.name, rec.kind, `${size} bytes`, rec.firstData ? '' : '(camera sent no video)'); return; }
+  if (size < MIN_BYTES) { fs.rmSync(rec.file, { force: true }); if (rec.err) lastError = `${rec.name}: ${rec.err.trim().slice(0, 160)}`; recError(rec.name, 'came to nothing'); console.log(new Date().toISOString(), 'recording empty', rec.name, rec.kind, `${size} bytes`, rec.firstData ? '' : '(camera sent no video)'); return; }
   // The clip starts at its first real frame (see clockFirstFrame). A camera already streaming
   // can hand over a few seconds from before the event: never more than 5, or for a warm camera
   // its "before" time plus up to 10 s back to the hub's last full picture (keyframe).
@@ -264,7 +268,10 @@ async function finish(rec) {
   const thumb = rec.file.replace(/\.mp4$/, '.jpg');
   try { await run(rec.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', String(Math.max(1.5, (rec.trigger - start) / 1000 + 1.5)), '-i', rec.file, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '5', '-y', thumb]); } catch {}
   const dur = Math.max(1000, end - start);
-  onClip(clipId, { camera: rec.name, start, dur, kind: rec.kind === 'ding' ? 'ding' : rec.kind === 'linked' ? 'on_demand_link' : 'motion', labels: {}, at: Date.now(), own: true }, rec.file, fs.existsSync(thumb) ? thumb : null);
+  onClip(clipId, { camera: rec.name, start, dur, kind: rec.kind === 'ding' ? 'ding' : rec.kind === 'linked' ? 'on_demand_link' : 'motion', labels: {}, at: Date.now(), own: true,
+    // for the self-checks: what woke linked battery cameras, and how fast the live check was
+    woke: rec.batteryLinked && !rec.source ? (rec.linkedWhy || 'person') : rec.kind === 'ding' && !rec.source ? 'doorbell' : undefined,
+    looks: rec.looks ? { n: rec.looks.n, ms: Math.round(rec.looks.ms / Math.max(1, rec.looks.n)), fail: rec.looks.fail } : undefined }, rec.file, fs.existsSync(thumb) ? thumb : null);
   made++; lastClip = Date.now(); lastError = null;
 }
 
@@ -297,7 +304,7 @@ function start(connect, settings, clipHandler, eventHooks) {
 }
 
 function status() {
-  return { on: !!connectFn, recording: [...active.values()].map(r => r.name), warm: Object.keys(warmOn), made, lastClip, lastError };
+  return { on: !!connectFn, recording: [...active.values()].map(r => r.name), warm: Object.keys(warmOn), made, lastClip, lastError, errors: recErrors.slice(-200) };
 }
 
 // Record one camera now, as if it saw motion that ended right away (tests, and a future "record now" button).

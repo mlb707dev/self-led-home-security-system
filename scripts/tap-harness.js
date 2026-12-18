@@ -21,6 +21,8 @@ const ALERTS = [
   { id: 'b2b0b2b0b2', at: now - 9 * min, kind: 'person', title: '👤 Person at Garden', body: 'Now', camera: 'Garden', clip: '7000000000000000003', url: '/#/cam/Garden', sent: 1, to: ['Tester'] },
   { id: 'd4d0d4d0d4', at: now - 60 * min, kind: 'system', title: '🩺 Weekly health: 1 thing got worse', body: 'Garden battery using 6% a day, was 3%.', camera: null, link: 'health', url: '/', sent: 1, to: ['Tester'] },   // the weekly summary: opens System health
   { id: 'c3c0c3c0c3', at: now - 0.4 * min, kind: 'motion', title: '🏃 Motion at Drive', body: 'Tap to see', camera: 'Drive', clip: null, url: '/#/cam/Drive', sent: 1, to: ['Tester'] },
+  { id: 'e5e0e5e0e5', at: now - 30 * min, kind: 'system', title: '🔋 Garden battery draining fast: 8% in a day', body: 'Now 70%.', camera: 'Garden', clip: null, url: '/', sent: 1, to: ['Tester'], info: { state: 'low', battery: 70 } },   // must open Garden's page without live
+  { id: 'f6f0f6f0f6', at: now - 180 * min, kind: 'person', title: '👤 Person at Drive', body: 'Now', camera: 'Drive', clip: null, url: '/#/cam/Drive', sent: 1, to: ['Tester'] },   // old, no recording near it: no live
 ];
 const DEVICES = [
   { id: '1', name: 'Porch', online: true, battery: null, model: 'Test cam' },
@@ -53,7 +55,7 @@ const PROBE = `<script>(function(){
   addEventListener('unhandledrejection', e => rec('reject', String(e.reason && e.reason.message || e.reason)));
   const rs = history.replaceState.bind(history); history.replaceState = (a, b, u) => { rec('replace', String(u)); return rs(a, b, u); };
   const txt = sel => { const e = document.querySelector(sel); return e ? e.textContent.trim().slice(0, 80) : null; };
-  const done = () => fetch('/result', { method: 'POST', body: JSON.stringify({ sc, log, end: { hash: location.hash, camPage: txt('.camhead h3'), player: txt('#vtitle'), card: txt('#alertcard'), section: txt('h2.sec'), liveBtn: txt('#golive'), bar: txt('#inalert.show') } }) });
+  const done = () => fetch('/result', { method: 'POST', body: JSON.stringify({ sc, log, end: { hash: location.hash, camPage: txt('.camhead h3'), player: txt('#vtitle'), card: txt('#alertcard'), section: txt('h2.sec'), liveBtn: txt('#golive'), bar: txt('#inalert.show'), live: typeof S !== 'undefined' ? !!S.liveOn : null } }) });
   setTimeout(done, +(q.get('wait') || 12000));
 })();</script>`;
 http.createServer((req, res) => {

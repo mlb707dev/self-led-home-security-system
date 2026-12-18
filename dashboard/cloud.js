@@ -66,7 +66,7 @@ const CHUNK = 4 << 20, yieldNow = () => new Promise(r => setImmediate(r));
 async function shaBig(b) { const h = crypto.createHash('sha256'); for (let i = 0; i < b.length; i += CHUNK) { h.update(b.subarray(i, i + CHUNK)); await yieldNow(); } return h.digest('hex'); }
 const enc = s => encodeURIComponent(s).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
 const hmac = (k, s) => crypto.createHmac('sha256', k).update(s).digest();
-async function s3(method, objKey, body, ms, query, pace) {
+async function s3(method, objKey, body, ms, query, pace, extra) {
   const c = conf(); if (!c) throw new Error('cloud backup not set up');
   const region = c.region || 'auto';
   const u = new URL(c.endpoint.replace(/\/+$/, '') + '/' + encodeURIComponent(c.bucket) + '/' + objKey.split('/').map(encodeURIComponent).join('/'));
@@ -74,7 +74,7 @@ async function s3(method, objKey, body, ms, query, pace) {
   const qs = Object.keys(query || {}).sort().map(k => enc(k) + '=' + enc(query[k])).join('&');
   if (qs) u.search = qs;
   const payload = body && body.length > CHUNK ? await shaBig(body) : sha(body || '');
-  const headers = { host: u.host, 'x-amz-content-sha256': payload, 'x-amz-date': amzDate };
+  const headers = { host: u.host, 'x-amz-content-sha256': payload, 'x-amz-date': amzDate, ...(extra || {}) };
   const signed = Object.keys(headers).sort();
   const canon = [method, u.pathname, qs, ...signed.map(h => `${h}:${headers[h]}`), '', signed.join(';'), payload].join('\n');
   const scope = `${day}/${region}/s3/aws4_request`;
@@ -99,7 +99,7 @@ function pacedPut(u, headers, body) {
   return new Promise((resolve, reject) => {
     const req = https.request(u, { method: 'PUT', headers: { ...headers, 'content-length': body.length } }, res => {
       const parts = []; res.on('data', d => parts.push(d));
-      res.on('end', () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, text: async () => Buffer.concat(parts).toString() }));
+      res.on('end', () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, headers: { get: n => res.headers[String(n).toLowerCase()] || null }, text: async () => Buffer.concat(parts).toString() }));
       res.on('error', reject);
     });
     req.setTimeout(90e3, () => req.destroy(new Error('upload stalled')));   // no progress, not total time: a paced clip takes minutes
@@ -170,9 +170,46 @@ async function encrypt(buf, id) {
 let deps = null, busy = false, lastError = null, lastUpload = null, sent = 0, capWarned = false, onCap = null;
 const important = r => r.kind === 'ding' || Object.keys(r.labels || {}).some(k => IMPORTANT.includes(k));
 
+// Big files go up in 16 MB parts (S3 multipart), each paced and retried on its own (4 tries): one
+// long upload of a 200 MB recording took 15 minutes and the storage service dropped it ("internal
+// connectivity issue") again and again, holding the backup up for hours. A failed upload is
+// abandoned on the service so its parts don't take up space.
+const PART = 16 << 20, MULTI_OVER = 48 << 20;
+async function bigPut(objKey, body) {
+  const x = await (await s3('POST', objKey, null, 60e3, { uploads: '' })).text();
+  const uploadId = unxml((/<UploadId>([^<]+)<\/UploadId>/.exec(x) || [])[1] || '');
+  if (!uploadId) throw new Error('multipart upload did not start');
+  const tags = [];
+  try {
+    for (let n = 1, off = 0; off < body.length; n++, off += PART) {
+      const part = body.subarray(off, off + PART);
+      for (let tryNo = 1; ; tryNo++) {
+        try { const r = await s3('PUT', objKey, part, Math.max(120e3, part.length / 150), { partNumber: String(n), uploadId }, true); tags.push(`<Part><PartNumber>${n}</PartNumber><ETag>${r.headers.get('etag')}</ETag></Part>`); break; }
+        catch (e) { if (tryNo >= 4) throw e; await new Promise(r => setTimeout(r, tryNo * 15e3)); }
+      }
+    }
+    await s3('POST', objKey, Buffer.from(`<CompleteMultipartUpload>${tags.join('')}</CompleteMultipartUpload>`), 120e3, { uploadId });
+  } catch (e) { await s3('DELETE', objKey, null, 60e3, { uploadId }).catch(() => {}); throw e; }
+}
+// A copy made by the storage service itself (nothing re-sent from home): same encrypted bytes,
+// since a clip is encrypted with its id, whatever folder it is in.
+async function copyObj(from, to) {
+  const c = conf();
+  await s3('PUT', to, null, 120e3, null, false, { 'x-amz-copy-source': '/' + encodeURIComponent(c.bucket) + '/' + from.split('/').map(encodeURIComponent).join('/') });
+}
+
 async function put(id, r, cls) {
   const objKey = `${cls}/${id}.hce`;
   if (ledger[objKey]) return;
+  // A clip that turned out to matter is already up as a 30-day copy: the service copies it to the
+  // long-term folder and the 30-day copy goes (each clip was stored twice: 21 GB of 87).
+  const rk = `recent/${id}.hce`;
+  if (cls !== 'recent' && ledger[rk]) {
+    await copyObj(rk, objKey);
+    ledger[objKey] = { ...ledger[rk], at: Date.now(), cls };
+    if (cls === 'keep') { await s3('DELETE', rk).catch(() => {}); delete ledger[rk]; }
+    saveLedger(); sent++; lastUpload = Date.now(); return;
+  }
   const file = deps.cachedPath(id); if (!fs.existsSync(file)) return;
   const body = await encrypt(await fs.promises.readFile(file), id);
   if ((usedBytes() + body.length) / 1e9 > CAP_GB) {
@@ -180,7 +217,8 @@ async function put(id, r, cls) {
     throw new Error(`cloud backup is at its ${CAP_GB} GB ceiling: new clips are not being sent`);
   }
   // Long recordings run past 150 MB: allow time for the size (at least ~1.2 Mbit/s), not a flat 2 minutes.
-  await s3('PUT', objKey, body, Math.round(Math.min(30 * 60e3, Math.max(120e3, body.length / 150))), null, true);
+  if (body.length > MULTI_OVER) await bigPut(objKey, body);
+  else await s3('PUT', objKey, body, Math.round(Math.min(30 * 60e3, Math.max(120e3, body.length / 150))), null, true);
   ledger[objKey] = { size: body.length, at: Date.now(), camera: r.camera, start: r.start, cls };
   saveLedger(); sent++; lastUpload = Date.now();
 }
@@ -197,6 +235,33 @@ async function expire() {
     await s3('DELETE', k); delete ledger[k]; saveLedger();
   }
   if (usedBytes() / 1e9 < CAP_GB * 0.95) capWarned = false;
+}
+
+// 30-day copies of clips that also have a long-term copy (stored twice before copies were moved
+// instead): removed, at most 300 a pass.
+async function dedupe() {
+  let n = 0;
+  for (const k of Object.keys(ledger)) {
+    if (n >= 300) break;
+    if (!k.startsWith('recent/') || !ledger['keep/' + k.slice(7)]) continue;
+    await s3('DELETE', k).catch(() => {}); delete ledger[k]; n++;
+  }
+  if (n) { saveLedger(); console.log(new Date().toISOString(), 'cloud: removed', n, 'duplicate 30-day copies'); }
+}
+// Near the ceiling (over 90%), the oldest 30-day copies of everyday clips go first, down to 85%,
+// so new recordings are always sent. Long-term (people, vehicles, doorbell) and starred copies are
+// never trimmed. Kept in status (trimmed) for the self-checks: trimming clips under a week old
+// means the ceiling is too small for this home.
+let trimmed = null;
+async function trim() {
+  if (usedBytes() / 1e9 < CAP_GB * 0.9) return;
+  const old = Object.entries(ledger).filter(([k, e]) => e.cls === 'recent').sort((a, b) => (a[1].start || a[1].at) - (b[1].start || b[1].at));
+  let n = 0, newest = 0;
+  for (const [k, e] of old) {
+    if (usedBytes() / 1e9 < CAP_GB * 0.85) break;
+    await s3('DELETE', k).catch(() => {}); delete ledger[k]; n++; newest = Math.max(newest, e.start || e.at);
+  }
+  if (n) { saveLedger(); trimmed = { n, at: Date.now(), newest }; capWarned = false; console.log(new Date().toISOString(), 'cloud: trimmed', n, 'oldest 30-day copies to stay under', CAP_GB, 'GB'); }
 }
 
 let lastExpire = 0, stuckSince = null;
@@ -221,7 +286,7 @@ async function pump() {
         fails[k] = { n, first: f ? f.first : Date.now(), next: Date.now() + Math.min(30, 2 ** (n - 1)) * 60e3, err: String(e.message || e).slice(0, 160) };
       }
     };
-    for (const id of ids) { const r = store[id]; if (r.start > since && !r.live) await one(id, r, 'recent'); }
+    for (const id of ids) { const r = store[id]; if (r.start > since && !r.live && !ledger['keep/' + id + '.hce']) await one(id, r, 'recent'); }
     for (const id of ids) { const r = store[id]; if (r.labeled && important(r) && r.start > Date.now() - KEEP_DAYS * 864e5) await one(id, r, 'keep'); }
     // starred: their own folder, so no age rule (the app's or a bucket lifecycle rule) ever removes them
     for (const id of ids) { const r = store[id]; if (!r.live && stars.has(id)) await one(id, r, 'star'); }
@@ -236,6 +301,8 @@ async function pump() {
     if (Date.now() - (state.settingsTry || 0) > 36e5) { state.settingsTry = Date.now(); await backupSettings().catch(e => { state.settingsError = String(e.message || e).slice(0, 160); saveState(); }); }
     for (const k of Object.keys(fails)) if (!ledger[k] && !store[k.replace(/^\w+\/|\.hce$/g, '')]) delete fails[k];   // gone from this computer
     if (Date.now() - lastExpire > 36e5) { await expire(); lastExpire = Date.now(); }
+    await dedupe();
+    await trim();
     const worst = Object.values(fails).sort((a, b) => a.first - b.first)[0];
     lastError = worst ? worst.err : null; stuckSince = worst ? worst.first : null;
   } catch (e) { lastError = String(e.message || e).slice(0, 200); stuckSince = stuckSince || Date.now(); }
@@ -268,10 +335,13 @@ async function configure(c) {
 }
 
 function status() {
+  // read from the retry list as it is now, not as the last finished pass left it (a pass sending big
+  // recordings takes many minutes, and a cleared error used to stay on show, and alert, meanwhile)
+  if (busy) { const worst = Object.values(fails).sort((a, b) => a.first - b.first)[0]; if (!worst) { lastError = null; stuckSince = null; } }
   const c = conf();
   return { configured: !!c, bucket: c ? c.bucket : null, host: c ? new URL(c.endpoint).host.replace(/^[^.]+\./, '…') : null,
     objects: Object.keys(ledger).length, usedGB: +(usedBytes() / 1e9).toFixed(2), capGB: CAP_GB, sent,
-    lastUpload: lastUpload || Object.values(ledger).reduce((m, e) => Math.max(m, e.at || 0), 0) || null, lastError, stuckSince, retrying: Object.keys(fails).length, busy,
+    lastUpload: lastUpload || Object.values(ledger).reduce((m, e) => Math.max(m, e.at || 0), 0) || null, lastError, stuckSince, trimmed, retrying: Object.keys(fails).length, busy,
     settingsAt: state.settingsAt || null, settingsError: state.settingsError || null, kitSavedAt: state.kitSavedAt || null, restoredAt: state.restoredAt || null };
 }
 const recoveryKey = () => key().toString('base64');
@@ -282,7 +352,7 @@ const recoveryKey = () => key().toString('base64');
 function backedUp(id, r) {
   if (!conf()) return true;
   if (!r || r.live) return true;
-  if (r.start > Date.now() - RECENT_DAYS * 864e5 && !ledger['recent/' + id + '.hce']) return false;
+  if (r.start > Date.now() - RECENT_DAYS * 864e5 && !ledger['recent/' + id + '.hce'] && !ledger['keep/' + id + '.hce'] && !ledger['star/' + id + '.hce']) return false;
   if (!r.labeled) return false;   // labelling may still mark it important, which adds a long-term copy
   if (important(r) && r.start > Date.now() - KEEP_DAYS * 864e5 && !ledger['keep/' + id + '.hce']) return false;
   if (stars.has(id) && !ledger['star/' + id + '.hce']) return false;
