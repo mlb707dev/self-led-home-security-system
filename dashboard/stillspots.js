@@ -13,17 +13,26 @@ const path = require('path');
 const FILE = path.join(process.env.HOMECAM_DIR || path.join(os.homedir(), 'homecam'), 'still-spots.json');
 const STILL_MS = (+process.env.HOMECAM_STILL_PERSON_MIN || 3) * 60e3;
 const KEEP = 7 * 864e5;
-let spots = {}; try { spots = JSON.parse(fs.readFileSync(FILE, 'utf8')) || {}; } catch {}
+let spots = {}, seenMtime = 0, checkedAt = 0;
+// Read again when the file changes (spots added or removed by hand take effect without a restart).
+function load() {
+  if (Date.now() - checkedAt < 60e3) return; checkedAt = Date.now();
+  let m = 0; try { m = fs.statSync(FILE).mtimeMs; } catch { return; }
+  if (m === seenMtime) return; seenMtime = m;
+  try { spots = JSON.parse(fs.readFileSync(FILE, 'utf8')) || {}; } catch {}
+}
+load();
 
 const iou = (a, b) => {
   const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]), x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
   const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1), u = a[2] * a[3] + b[2] * b[3] - i;
   return u > 0 ? i / u : 0;
 };
-function save() { try { fs.writeFileSync(FILE + '.tmp', JSON.stringify(spots)); fs.renameSync(FILE + '.tmp', FILE); } catch {} }
+function save() { try { fs.writeFileSync(FILE + '.tmp', JSON.stringify(spots)); fs.renameSync(FILE + '.tmp', FILE); seenMtime = fs.statSync(FILE).mtimeMs; } catch {} }
 
 // True when this person box is one of the camera's still spots.
 function isStill(camera, b, now = Date.now()) {
+  load();
   return (spots[camera] || []).some(s => now - s.at < KEEP && iou(s.b, b) > 0.75);
 }
 
@@ -31,6 +40,7 @@ function isStill(camera, b, now = Date.now()) {
 // A box seen again and again (gaps up to 20 s) within 0.8 overlap of where it was first seen, for
 // STILL_MS, becomes a still spot; while it stays there, the spot is kept fresh.
 function watch(rec, camera, boxes, now = Date.now()) {
+  load();
   rec.stillTracks = (rec.stillTracks || []).filter(t => now - t.last < 20e3);
   for (const b of boxes) {
     let t = rec.stillTracks.find(t => iou(t.b0, b) > 0.8);
