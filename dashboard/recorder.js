@@ -160,10 +160,11 @@ setInterval(() => {
   for (const rec of active.values()) {
     if (!rec.proc || rec.stopping) continue;
     if (!rec.source && !rec.batteryLinked && rec.kind !== 'ding') {
-      // a person: now wake linked battery cameras. Also when this camera's live check can't keep up
+      // a person, or a vehicle that pulled up and stayed (trackParked): now wake linked battery cameras. Also when this camera's live check can't keep up
       // (over 0.7 s a picture) or keeps failing: then nothing here can say no one is there.
       const L = rec.looks, blind = rec.firstData && Date.now() - rec.firstData > 8e3 && (!L || L.n < 3 ? Date.now() - rec.firstData > 15e3 : L.ms / L.n > 700 || L.fail * 2 >= L.n);
-      if (Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger || (blind && hooks.onFrame)) { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = blind && !(Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger) ? 'checks slow' : ''; startLinked(rec.name, rec.kind, true); }
+      const person = Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger, stopped = (rec.vehicleStay || 0) >= rec.trigger;
+      if (person || stopped || (blind && hooks.onFrame)) { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = person ? '' : stopped ? 'vehicle stopped' : 'checks slow'; startLinked(rec.name, rec.kind, true); }
     }
     if (rec.source && [...active.values()].some(r => r.name === rec.source && !r.stopping)) continue;   // linked: wait for the camera that saw it
     if (!rec.firstData && Date.now() - rec.trigger > 60e3) { rec.stopping = true; try { rec.proc.kill('SIGKILL'); } catch {} continue; }   // camera never woke
@@ -177,6 +178,37 @@ setInterval(() => {
     if (plainCap || (!rec.motion && Date.now() > rec.until && Date.now() > minEnd)) { rec.stopping = true; try { rec.stopAt = Date.now(); rec.proc.stdin.write('q'); } catch {} setTimeout(() => { try { rec.proc.kill('SIGKILL'); } catch {} }, 10e3); }
   }
 }, 1000);
+
+// A vehicle that pulls up and stays (parks, drops someone off) wakes linked battery cameras like a
+// person does; one just passing, or one parked there the whole time, does not. Fed each picture's
+// vehicle boxes ([x, y, w, h], fractions of the picture) in order; returns the tracks, each with
+// parked: true once it moved (or came into view after the first two pictures) and then held still
+// for STAY_MS. A stop at a stop sign that long counts too.
+const STAY_MS = (+process.env.HOMECAM_VEHICLE_STAY_S || 5) * 1000;
+const iou = (a, b) => {
+  const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]), x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
+  const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1), u = a[2] * a[3] + b[2] * b[3] - i;
+  return u > 0 ? i / u : 0;
+};
+function trackParked(tracks, boxes, now, frameNo) {
+  tracks = (tracks || []).filter(t => now - t.hist[t.hist.length - 1].t < 3000);   // lost for 3 s: gone
+  const used = new Set();
+  for (const b of boxes) {
+    let best = null, bi = 0.3;
+    for (const t of tracks) { if (used.has(t)) continue; const v = iou(t.hist[t.hist.length - 1].b, b); if (v > bi) { bi = v; best = t; } }
+    if (best) { used.add(best); best.hist.push({ t: now, b }); best.hist = best.hist.filter(h => now - h.t < STAY_MS + 15e3); }
+    else { const t = { first: frameNo, b0: b, hist: [{ t: now, b }] }; tracks.push(t); used.add(t); }
+  }
+  for (const t of tracks) {
+    if (t.parked) continue;
+    const cur = t.hist[t.hist.length - 1].b, since = t.hist.filter(h => now - h.t <= STAY_MS);
+    const back = t.hist.filter(h => h.t <= now - STAY_MS).pop();   // where it was STAY_MS ago
+    const still = !!back && iou(back.b, cur) > 0.7 && since.every(h => iou(h.b, cur) > 0.7);
+    const moved = t.first > 1 || iou(t.b0, cur) < 0.5;
+    if (still && moved) t.parked = now;
+  }
+  return tracks;
+}
 
 // Hands each new picture to hooks.onFrame (one at a time) for the first FRAME_SECS of video.
 function watchFrames(rec) {
@@ -275,4 +307,4 @@ async function trigger(name, kind) {
   const rec = active.get(dev.id); if (rec) rec.motion = false;
 }
 
-module.exports = { start, status, trigger, recording: () => [...active.keys()] };
+module.exports = { start, status, trigger, trackParked, recording: () => [...active.keys()] };

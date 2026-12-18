@@ -40,7 +40,9 @@ computer.
 
 **A battery camera drains fast**
 - Already built in: a battery camera in another camera's **Also record** is woken only for a doorbell
-  press or as soon as the detector sees any person in the picture (even small or partly in view), never for plain motion (a busy wired camera seeing passing cars
+  press, as soon as the detector sees any person in the picture (even small or partly in view), or when a
+  vehicle pulls up and stays still for 5 seconds (parking, dropping someone off; one parked there the whole
+  time or driving past does not count, a long stop at a stop sign does). Never for plain motion (a busy wired camera seeing passing cars
   woke a linked battery camera about 100 times a week). If the picture checks fall behind or fail, the
   linked cameras are woken anyway, since nothing can rule a person out; if a linked camera's stream drops
   early, it is reopened (up to 3 times) while the first camera is still recording. Alerts never hold a battery camera's live

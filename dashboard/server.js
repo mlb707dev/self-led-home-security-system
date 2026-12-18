@@ -1228,6 +1228,10 @@ async function fastLook(name, jpg, rec) {
   // linked battery cameras wake on any person the detector sees (it reports from 0.4 up), with no
   // size or zone filter: the stricter alert bar below let a person walking past the door miss them
   if (anyPerson) rec.anyPerson = Date.now();
+  // a vehicle that pulls up and stays wakes linked battery cameras too (recorder.trackParked);
+  // tiny far-off ones (under 0.4% of the picture) are left out
+  rec.vtracks = recorder.trackParked(rec.vtracks, dets.filter(d => d.c === 'vehicle' && d.s >= 0.5 && d.b[2] * d.b[3] >= 0.004).map(d => d.b), Date.now(), L.n);
+  if (!rec.vehicleStay && rec.vtracks.some(t => t.parked)) rec.vehicleStay = Date.now();
   // the recorder keeps going (and starts a new recording) while a person is in view
   if (dets.some(d => d.c === 'person' && d.s >= opt.min && opt.keep(d))) rec.lastPerson = Date.now();
   if (!push.count()) return;
