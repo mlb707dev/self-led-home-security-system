@@ -284,6 +284,7 @@ async function pump() {
         if (/ceiling|not set up/.test(e.message)) throw e;
         const n = f ? f.n + 1 : 1;
         fails[k] = { n, first: f ? f.first : Date.now(), next: Date.now() + Math.min(30, 2 ** (n - 1)) * 60e3, err: String(e.message || e).slice(0, 160) };
+        if (n === 1 || n % 5 === 0) console.log(new Date().toISOString(), 'cloud: send failed', k, `(try ${n})`, String(e.message || e).slice(0, 160));
       }
     };
     for (const id of ids) { const r = store[id]; if (r.start > since && !r.live && !ledger['keep/' + id + '.hce']) await one(id, r, 'recent'); }
@@ -341,7 +342,7 @@ function status() {
   const c = conf();
   return { configured: !!c, bucket: c ? c.bucket : null, host: c ? new URL(c.endpoint).host.replace(/^[^.]+\./, '…') : null,
     objects: Object.keys(ledger).length, usedGB: +(usedBytes() / 1e9).toFixed(2), capGB: CAP_GB, sent,
-    lastUpload: lastUpload || Object.values(ledger).reduce((m, e) => Math.max(m, e.at || 0), 0) || null, lastError, stuckSince, trimmed, retrying: Object.keys(fails).length, busy,
+    lastUpload: lastUpload || Object.values(ledger).reduce((m, e) => Math.max(m, e.at || 0), 0) || null, lastError, stuckSince, trimmed, retrying: Object.keys(fails).length, failing: Object.entries(fails).slice(0, 10).map(([k, f]) => ({ k, n: f.n, first: f.first, err: f.err })), busy,
     settingsAt: state.settingsAt || null, settingsError: state.settingsError || null, kitSavedAt: state.kitSavedAt || null, restoredAt: state.restoredAt || null };
 }
 const recoveryKey = () => key().toString('base64');
