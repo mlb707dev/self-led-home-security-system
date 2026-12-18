@@ -182,8 +182,10 @@ setInterval(() => {
 // A vehicle that pulls up and stays (parks, drops someone off) wakes linked battery cameras like a
 // person does; one just passing, or one parked there the whole time, does not. Fed each picture's
 // vehicle boxes ([x, y, w, h], fractions of the picture) in order; returns the tracks, each with
-// parked: true once it moved (or came into view after the first two pictures) and then held still
-// for STAY_MS. A stop at a stop sign that long counts too.
+// parked: true once it was seen moving (first and latest place overlap under half) and then held
+// still for STAY_MS. A stop at a stop sign that long counts too. Merely coming into view is not
+// enough: at night the detector loses and finds a parked car again, and counting that as an
+// arrival woke a battery camera on nearly every recording.
 const STAY_MS = (+process.env.HOMECAM_VEHICLE_STAY_S || 5) * 1000;
 const iou = (a, b) => {
   const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]), x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
@@ -204,7 +206,7 @@ function trackParked(tracks, boxes, now, frameNo) {
     const cur = t.hist[t.hist.length - 1].b, since = t.hist.filter(h => now - h.t <= STAY_MS);
     const back = t.hist.filter(h => h.t <= now - STAY_MS).pop();   // where it was STAY_MS ago
     const still = !!back && iou(back.b, cur) > 0.7 && since.every(h => iou(h.b, cur) > 0.7);
-    const moved = t.first > 1 || iou(t.b0, cur) < 0.5;
+    const moved = iou(t.b0, cur) < 0.5;
     if (still && moved) t.parked = now;
   }
   return tracks;
