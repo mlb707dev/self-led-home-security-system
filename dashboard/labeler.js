@@ -150,6 +150,14 @@ function jpegSize(buf) {
 }
 // Detections with boxes as fractions of the picture ([x, y, w, h], 0..1), so per-camera zones
 // can be applied later. Near-duplicate boxes of the same kind are merged.
+// Live checks during a recording come first: sorting the maker's clips at the same time slowed
+// them about tenfold (1.1 s a picture), a person was missed and linked cameras never woke.
+// Background labelling waits while a live check ran in the last 2 s (at most 11 minutes).
+let liveAt = 0;
+async function yieldToLive() {
+  const t0 = Date.now();
+  while (Date.now() - liveAt < 2000 && Date.now() - t0 < 11 * 60e3) await new Promise(r => setTimeout(r, 250));
+}
 async function detect(c, det, jpg) {
   const r = await det.detectObjects(await c.mediaManager.createMediaObject(jpg, 'image/jpeg'));
   const [W, H] = (r.inputDimensions && r.inputDimensions[0] ? r.inputDimensions : jpegSize(jpg)) || [640, 360];
@@ -187,10 +195,11 @@ async function labelOne(c, det, id) {
     // one look every 2 seconds (between 12 and 150 looks; a 10-minute recording gets one every 4 s): someone on screen for a few seconds isn't missed
     const n = Math.max(FRAMES, Math.min(150, Math.ceil(secs / 2)));
     const ffmpeg = await c.mediaManager.getFFmpegPath();
+    await yieldToLive();
     await run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', cached(id),
       '-vf', `fps=${(n / secs).toFixed(3)},scale=640:-2`, '-frames:v', String(n), '-q:v', '5', path.join(tmp, 'f%03d.jpg')]);
     const per = [];
-    for (const f of fs.readdirSync(tmp).filter(f => f.endsWith('.jpg')).sort()) per.push(await detect(c, det, fs.readFileSync(path.join(tmp, f))));
+    for (const f of fs.readdirSync(tmp).filter(f => f.endsWith('.jpg')).sort()) { await yieldToLive(); per.push(await detect(c, det, fs.readFileSync(path.join(tmp, f)))); }
     r.dets = per.map(f => f.map(d => [d.c[0], d.s, ...d.b]));   // compact: [kind letter, score, x, y, w, h]
     r.labels = summarize(per); r.frames = per.length; delete r.error;
   } catch (e) { r.error = String(e.message || e).slice(0, 120); }
@@ -309,7 +318,7 @@ async function deepCheck(file, durMs) {
     const frames = fs.readdirSync(tmp).filter(f => f.endsWith('.jpg')).sort();
     if (!frames.length) return null;
     const per = [];
-    for (const f of frames) per.push(await detect(c, det, fs.readFileSync(path.join(tmp, f))));
+    for (const f of frames) { await yieldToLive(); per.push(await detect(c, det, fs.readFileSync(path.join(tmp, f)))); }
     return summarize(per, { min: 0.35, strong: 0.6, vmin: 0.5, keep: () => true });
   } catch { return null; }
   finally { fs.rmSync(tmp, { recursive: true, force: true }); }
@@ -328,6 +337,6 @@ setTimeout(() => { try { trimCache(); } catch {} }, 2 * 60e3); setInterval(() =>
 module.exports = {
   start, stream, relabel, deepCheck,
   // detections in one picture (for fast alerts while a recording is still running)
-  detectFrame: async jpg => { const c = await connectFn(), det = await findDetector(c); return det ? detect(c, det, jpg) : null; }, clips: () => store, cachedPath: cached, addOwn, thumbPath: id => path.join(THUMBS, id + '.jpg'),
+  detectFrame: async jpg => { liveAt = Date.now(); const c = await connectFn(), det = await findDetector(c); try { return det ? await detect(c, det, jpg) : null; } finally { liveAt = Date.now(); } }, clips: () => store, cachedPath: cached, addOwn, thumbPath: id => path.join(THUMBS, id + '.jpg'),
   status: () => ({ lastRun, lastError, clips: Object.keys(store).length, labelQueue: labelQueue.length, cached: fs.readdirSync(CACHE).length, hot: [...hot.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n) }),
 };

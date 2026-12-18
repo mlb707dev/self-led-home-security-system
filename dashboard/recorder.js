@@ -108,7 +108,7 @@ async function begin(dev, kind, source, prev) {
   if (cur) { cur.until = Math.max(cur.until, Date.now() + afterSecs(name, kind === 'ding') * 1000); if (kind === 'ding') cur.kind = 'ding'; return; }
   if (!wants(name)) return;
   const rec = { id, name, kind, source: kind === 'linked' ? source : null, trigger: Date.now(), until: Date.now() + afterSecs(name, kind === 'ding') * 1000, motion: kind === 'motion', proc: null, firstData: 0 };
-  if (prev) { rec.motion = prev.motion; rec.lastPerson = prev.lastPerson; rec.anyPerson = prev.anyPerson; rec.continued = true; }
+  if (prev) { rec.motion = prev.motion; rec.lastPerson = prev.lastPerson; rec.anyPerson = prev.anyPerson; rec.continued = true; rec.tries = (prev.tries || 0) + (prev.firstData && Date.now() - prev.firstData > MAX - 15e3 ? 0 : 1); if (prev.batteryLinked) rec.batteryLinked = true; }
   active.set(id, rec);
   try {
     const c = await connectFn();
@@ -138,12 +138,20 @@ async function begin(dev, kind, source, prev) {
     proc.on('exit', () => { clearInterval(watch); fs.rmSync(rec.file.replace(/\.mp4$/, '-live.jpg'), { force: true }); rec.err = err;
       finish(rec).catch(e => { lastError = String(e.message || e); });
       // still someone there at the 10-minute mark: carry on in a new recording
-      if (!rec.stopping && !rec.source && rec.lastPerson && Date.now() - rec.lastPerson < 2 * 60e3) {
+      const ranOut = rec.firstData && Date.now() - rec.firstData > MAX - 15e3;
+      if (!rec.stopping && !rec.source && ranOut && rec.lastPerson && Date.now() - rec.lastPerson < 2 * 60e3) {
         setTimeout(() => { if (active.has(id)) return; begin(dev, 'motion', null, rec).catch(() => {}); }, 0);
+      } else if (!rec.stopping && !ranOut && (rec.tries || 0) < 3) {
+        // The stream dropped before the recording was due to end (a battery camera on weak Wi-Fi
+        // streamed 19 s and the recording came to nothing): open it again while it is still wanted.
+        const wanted = rec.source ? [...active.values()].some(r => r.name === rec.source && !r.stopping) : (rec.motion || Date.now() < rec.until || Date.now() < rec.trigger + MIN_REC);
+        console.log(new Date().toISOString(), 'stream ended early', name, `after ${rec.firstData ? ((Date.now() - rec.firstData) / 1000).toFixed(0) + 's of video' : 'no video'}`, wanted ? `(retry ${(rec.tries || 0) + 1})` : '(no longer needed)', (err || '').trim().slice(-120));
+        if (wanted) setTimeout(() => { if (active.has(id)) return; begin(dev, rec.kind, rec.source, rec).catch(() => {}); }, 1000);
       }
     });
   } catch (e) {
     active.delete(id); lastError = `${name}: ${String(e.message || e).slice(0, 160)}`;
+    console.log(new Date().toISOString(), 'recording could not start', name, kind, String(e.message || e).slice(0, 160));
   }
 }
 
@@ -151,7 +159,12 @@ async function begin(dev, kind, source, prev) {
 setInterval(() => {
   for (const rec of active.values()) {
     if (!rec.proc || rec.stopping) continue;
-    if (!rec.source && !rec.batteryLinked && rec.kind !== 'ding' && Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger) { rec.batteryLinked = true; rec.linkedAt = Date.now(); startLinked(rec.name, rec.kind, true); }   // a person: now wake linked battery cameras
+    if (!rec.source && !rec.batteryLinked && rec.kind !== 'ding') {
+      // a person: now wake linked battery cameras. Also when this camera's live check can't keep up
+      // (over 0.7 s a picture) or keeps failing: then nothing here can say no one is there.
+      const L = rec.looks, blind = rec.firstData && Date.now() - rec.firstData > 8e3 && (!L || L.n < 3 ? Date.now() - rec.firstData > 15e3 : L.ms / L.n > 700 || L.fail * 2 >= L.n);
+      if (Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger || (blind && hooks.onFrame)) { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = blind && !(Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger) ? 'checks slow' : ''; startLinked(rec.name, rec.kind, true); }
+    }
     if (rec.source && [...active.values()].some(r => r.name === rec.source && !r.stopping)) continue;   // linked: wait for the camera that saw it
     if (!rec.firstData && Date.now() - rec.trigger > 60e3) { rec.stopping = true; try { rec.proc.kill('SIGKILL'); } catch {} continue; }   // camera never woke
     const seenAt = Math.max(rec.lastPerson || 0, rec.anyPerson || 0);   // any person the detector sees holds the recording open
@@ -204,14 +217,14 @@ function clockFirstFrame(rec, proc) {
 async function finish(rec) {
   active.delete(rec.id);
   let size = 0; try { size = fs.statSync(rec.file).size; } catch {}
-  if (size < MIN_BYTES) { fs.rmSync(rec.file, { force: true }); if (rec.err) lastError = `${rec.name}: ${rec.err.trim().slice(0, 160)}`; return; }
+  if (size < MIN_BYTES) { fs.rmSync(rec.file, { force: true }); if (rec.err) lastError = `${rec.name}: ${rec.err.trim().slice(0, 160)}`; console.log(new Date().toISOString(), 'recording empty', rec.name, rec.kind, `${size} bytes`, rec.firstData ? '' : '(camera sent no video)'); return; }
   // The clip starts at its first real frame (see clockFirstFrame). A camera already streaming
   // can hand over a few seconds from before the event: never more than 5, or for a warm camera
   // its "before" time plus up to 10 s back to the hub's last full picture (keyframe).
   const end = rec.stopAt || Date.now();
   if (!rec.firstFrame && (rec.clockReadings || []).length) rec.firstFrame = middle(rec.clockReadings);   // a short recording
   const start = rec.firstFrame ? Math.min(rec.firstData || Infinity, Math.max(rec.trigger - (rec.pre ? rec.pre + 10e3 : 5e3), rec.firstFrame)) : (rec.firstData || rec.trigger);
-  const lk = rec.looks ? `checked ${rec.looks.n} pictures (${Math.round(rec.looks.ms / Math.max(1, rec.looks.n))} ms each${rec.looks.fail ? ', ' + rec.looks.fail + ' failed' : ''}), person ${rec.looks.best ? rec.looks.best.toFixed(2) : 'none'}${rec.linkedAt ? `, linked at +${((rec.linkedAt - rec.trigger) / 1000).toFixed(0)}s` : ''}` : '';
+  const lk = rec.looks ? `checked ${rec.looks.n} pictures (${Math.round(rec.looks.ms / Math.max(1, rec.looks.n))} ms each${rec.looks.fail ? ', ' + rec.looks.fail + ' failed' : ''}), person ${rec.looks.best ? rec.looks.best.toFixed(2) : 'none'}${rec.linkedAt ? `, linked at +${((rec.linkedAt - rec.trigger) / 1000).toFixed(0)}s${rec.linkedWhy ? ' (' + rec.linkedWhy + ')' : ''}` : ''}` : '';
   console.log(new Date().toISOString(), 'recorded', rec.name, rec.kind, `video from +${((start - rec.trigger) / 1000).toFixed(1)}s`, rec.source ? 'linked' : lk);
   const clipId = String(start) + String(Math.floor(Math.random() * 900) + 100);   // numeric, like the maker's clip ids
   const thumb = rec.file.replace(/\.mp4$/, '.jpg');
