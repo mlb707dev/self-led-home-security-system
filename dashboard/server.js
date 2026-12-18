@@ -222,6 +222,7 @@ if (live && live.setBusy) live.setBusy(id => (livestream && livestream.streaming
 if (live && process.env.HOMECAM_LABELS !== '0') { try { labeler = require('./labeler'); if (process.env.HOMECAM_LABELS !== 'readonly') labeler.start(live.connect); } catch (e) { console.log('labeler off:', e.message); } }
 const archive = require('./archive');
 const recorder = require('./recorder');
+const stillspots = require('./stillspots');
 const cloud = require('./cloud');
 // This computer's own recordings (motion / doorbell → clip), unless HOMECAM_RECORD=0.
 // Live views are recorded too (livestream.js) and kept as "Live view" recordings in Activity.
@@ -393,7 +394,7 @@ function applySettings(events) {
   const now = Date.now();
   return events.filter(e => {
     let o = opts.get(e.camera);
-    if (!o) { const cs = camsettings.get(e.camera); o = { cs, opt: camsettings.options(cs) }; opts.set(e.camera, o); }
+    if (!o) { const cs = camsettings.get(e.camera); o = { cs, opt: stillspots.wrap(e.camera, camsettings.options(cs)) }; opts.set(e.camera, o); }
     const r = e.clip && store[e.clip];
     const again = r ? labeler.relabel(r, o.opt) : null;
     let labels = again || e.labels || {};
@@ -1219,10 +1220,13 @@ async function fastLook(name, jpg, rec) {
   if (!labeler) return;
   const cs = camsettings.get(name), opt = camsettings.options(cs);
   const t0 = Date.now();
-  const dets = await labeler.detectFrame(jpg).catch(() => null);
+  const raw = await labeler.detectFrame(jpg).catch(() => null);
   const L = rec.looks = rec.looks || { n: 0, ms: 0, fail: 0, best: 0 };
   L.n++; L.ms += Date.now() - t0;
-  if (!dets) { L.fail++; return; }
+  if (!raw) { L.fail++; return; }
+  // a "person" that never moves (stillspots.js) is not one: left out of everything below
+  stillspots.watch(rec, name, raw.filter(d => d.c === 'person').map(d => d.b));
+  const dets = raw.filter(d => !(d.c === 'person' && stillspots.isStill(name, d.b)));
   const anyPerson = Math.max(0, ...dets.filter(d => d.c === 'person').map(d => d.s));
   L.best = Math.max(L.best, anyPerson);
   // linked battery cameras wake on any person the detector sees (it reports from 0.4 up), with no

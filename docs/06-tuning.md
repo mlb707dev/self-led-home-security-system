@@ -24,6 +24,11 @@ computer.
 - In Notifications, turn off **Motion** and keep **People** and **Doorbell**. Plain motion still
   records; it just doesn't buzz.
 - Quiet hours: pick the kinds still allowed through at night (for example doorbell only).
+- Already built in: a "person" that does not move at all for 3 minutes (a car's edge, a coat on a
+  chair, a statue in low sun) is learned as a still spot for that camera and ignored there for a week,
+  so it stops alerting and holding recordings open. The first alert from a new spot still comes
+  through. Someone who walks up is alerted on as they arrive, and a person in a different shape at
+  that spot is not ignored.
 
 **Missing people at night or far away**
 - Sensitivity **High**, and check the zones aren't cutting off the path to the door.
