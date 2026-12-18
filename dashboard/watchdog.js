@@ -149,12 +149,13 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
       st.offSince = st.offSince || {};
       if (d.online === false) st.offSince[d.name] = st.offSince[d.name] || now; else delete st.offSince[d.name];
       // Down: offline for 5 minutes, a dead battery (the camera service can still call a flat
-      // camera "online"), or a wired camera that has not answered for 10 minutes. The alert says
+      // camera "online"), or a wired camera that has not answered for 10 minutes and has recorded
+      // nothing since (its still pictures can fail while it records fine). The alert says
       // since when, why, and when it last recorded, and opens a card on that camera's page.
       const at = t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
       const flat = d.battery != null && d.battery <= 1;
       const cause = flat ? 'battery' : d.online === false && now - st.offSince[d.name] > 5 * 60e3 ? 'offline'
-        : d.battery == null && d.failingSince && now - d.failingSince > 10 * 60e3 ? 'not answering' : null;
+        : d.battery == null && d.failingSince && now - d.failingSince > 10 * 60e3 && !(d.last > d.failingSince) ? 'not answering' : null;   // a recording since then: only its still pictures fail, it is working
       const since = cause === 'offline' ? st.offSince[d.name] : cause === 'not answering' ? d.failingSince : now;
       const lastRec = d.last ? ` Last recording ${at(d.last)}.` : '';
       const why = cause === 'battery' ? `Battery is flat (${d.battery}%), so it is not recording. Charge it or swap the battery.${lastRec}`

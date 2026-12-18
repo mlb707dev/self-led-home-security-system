@@ -50,7 +50,8 @@ Every camera alert names its camera in the title ("ğŸ”” Doorbell at Porch", "ğŸ
   the recording opens by itself as soon as it is ready. The same happens from Alert history.
 - **Camera down, back up or low battery**: that camera's page, with a card saying since when,
   why (battery flat, unreachable, not answering), its battery, its last recording, and how it is
-  right now. A camera counts as down after 5 minutes unreachable.
+  right now. A camera counts as down after 5 minutes unreachable, or a wired camera after 10 minutes
+  of not answering with no recording since (its still pictures can fail while it records fine).
 - **Neighborhood**: that post at the top of Around you.
 - **Power out / back / home computer battery low**: the system status card.
 
