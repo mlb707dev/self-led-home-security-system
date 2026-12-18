@@ -37,8 +37,22 @@ per camera, for today, the last 7 days or the last 30:
 | **Live** | Typical seconds from opening live view to a moving picture on a phone | Under 3 seconds |
 
 Finished days are kept in `~/homecam/perf-history.json`, so you can see whether a change made
-things better. A camera well under 95% usually has its motion alerts off, snoozed or scheduled
-off in the maker's app. The app also sends a "missed recordings" alert when that happens.
+things better. The aim is 99% or better (green); 95-98% shows yellow, lower red. Under the table,
+**Why recordings were missed** splits every miss into two causes, using the camera hub's own
+event log:
+
+- **Never reported**: the maker recorded motion but never told the hub, so nothing here could
+  start. Battery cameras only report motion that their motion alerts allow: alerts off, snoozed,
+  scheduled off, or Smart Alerts (or similar) set to people only. The fix is in the maker's app:
+  motion alerts on, and alerts for other motion as well as people. To keep your phone quiet, turn
+  off the maker app's notifications in the phone's own settings; the hub still hears them. The
+  maker's own copies of these clips are still downloaded and kept here.
+- **Reported but not recorded**: the hub heard the motion and there is still no recording here.
+  That is a fault in this app.
+
+The watchdog sends an alert for each: a fault here on a single miss ("motion not recorded
+here", with the times), and never-reported motion once a camera falls under 99% for the day,
+with the fix. A never-reported alert is repeated each day (daytime) until it clears.
 
 ## What a tapped alert opens
 

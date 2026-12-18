@@ -1419,7 +1419,10 @@ function renderHowto() {
 }
 function renderPerf() {
   const P = S.perf, sec = v => v == null ? '–' : v < 10 ? v.toFixed(1) + ' s' : Math.round(v) + ' s';
-  const pct = t => t.pct == null ? '–' : `<b style="color:${t.pct >= 95 ? '#7ee2a8' : t.pct >= 80 ? '#ffd58a' : '#ffb4b4'}">${t.pct}%</b> <small>${t.caught}/${t.ring}</small>`;
+  const pct = t => t.pct == null ? '–' : `<b style="color:${t.pct >= 99 ? '#7ee2a8' : t.pct >= 95 ? '#ffd58a' : '#ffb4b4'}">${t.pct}%</b> <small>${t.caught}/${t.ring}</small>`;
+  // why the misses happened: the camera maker never told the hub (its alert settings), or a fault here
+  const why = P && !P.error ? P.cameras.filter(c => c.total.ring > c.total.caught).map(c => { const m = c.total.ring - c.total.caught, u = c.total.untold || 0;
+    return `<li><b>${esc(c.name)}</b>: ${u ? `${u === m ? 'all ' : ''}${u} of ${m} missed were never reported to this computer by the camera app (its motion alerts for this camera are off or set to people only; its own copies are kept here)` : ''}${u && m > u ? '; ' : ''}${m > u ? `${m - u} missed although the camera reported the motion: a fault here, each one alerted` : ''}.</li>`; }).join('') : '';
   const row = (name, t) => `<tr><td>${esc(name)}</td><td>${pct(t)}</td><td>${sec(t.behind)}</td><td>${sec(t.alert)}${t.alerts ? ` <small>×${t.alerts}</small>` : ''}</td><td>${sec(t.live)}${t.lives ? ` <small>×${t.lives}</small>` : ''}</td></tr>`;
   const hist = P && P.history ? Object.keys(P.history).sort().slice(-30) : [];
   $('app').innerHTML = `<a class="back" id="back">‹ Done</a><h2 class="sec"><span>Speed and coverage</span><span class="seg">${[1, 7, 30].map(d => `<button data-pd="${d}" class="${(S.perfDays || 7) === d ? 'on' : ''}">${d === 1 ? 'Today' : d + ' days'}</button>`).join('')}</span></h2>
@@ -1427,6 +1430,7 @@ function renderPerf() {
     <div style="overflow-x:auto"><table class="perf"><thead><tr><th>Camera</th><th>Caught</th><th>Behind</th><th>Alert</th><th>Live</th></tr></thead><tbody>
       ${P.cameras.map(c => row(c.name, c.total)).join('')}
       ${row('All cameras', P.all).replace('<tr>', '<tr class="tot">')}</tbody></table></div>
+    ${why ? `<div class="note"><b>Why recordings were missed</b><ul style="margin:6px 0 0;padding-left:18px">${why}</ul></div>` : ''}
     <div class="note"><b>Caught</b>: of the motion clips the camera maker recorded, how many this computer also recorded. <b>Behind</b>: typical seconds after the maker's clip started that recording here began. <b>Alert</b>: typical seconds from the start of the motion to the phone alert (×: how many). <b>Live</b>: typical seconds from opening live view to a moving picture on a phone. All are medians, so one slow moment doesn't hide the usual.</div>
     ${hist.length ? `<h2 class="sec">Day by day, all cameras</h2><div style="overflow-x:auto"><table class="perf"><thead><tr><th>Day</th><th>Caught</th><th>Behind</th><th>Alert</th><th>Live</th></tr></thead><tbody>
       ${hist.reverse().map(d => row(dayLabel(new Date(d + 'T12:00').getTime()), P.history[d])).join('')}</tbody></table></div>` : ''}`}`;

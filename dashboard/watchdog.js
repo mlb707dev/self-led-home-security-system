@@ -200,13 +200,27 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
     // The app's own behaviour (selfcheck.js in the app): one alert when a check starts failing, one
     // when it clears, like everything above. Not urgent: never wakes anyone at night.
     for (const f of h.self || []) await problem(f.key, f.on, f.title, f.body, false, f.okTitle, f.okBody);
-    // Motion the camera recorded that this computer has no copy of: usually the camera's motion
-    // alerts are off, snoozed or scheduled off in the maker's app, so the recorder never hears.
+    // Motion the camera recorded that this computer has no recording of, by cause (server.js
+    // missedRecordings()). A fault here (the hub heard the motion, nothing was recorded) alerts on a
+    // single miss. Motion the maker never reported to the hub alerts once coverage falls under 99%,
+    // with the fix in the maker's app, and is repeated each day while it lasts: it once stayed open
+    // 11 days after a single alert while one camera was recorded here 7% of the time.
+    for (const k of Object.keys(st.open)) if (k.startsWith('miss|')) { outage(k, false); delete st.open[k]; }   // older single check
+    st.nudged = st.nudged || {};
     for (const m of h.missed || []) {
-      const key = 'miss|' + m.name;
-      await problem(key, st.open[key] ? m.missed > 0 : m.missed >= 3, `🎥 ${m.name} missed ${m.missed} of ${m.of} recordings today`,
-        "The camera recorded motion this computer was never told about, so there is no copy here. In the camera maker's app, check this camera's motion alerts are on and not snoozed, scheduled off or off in a mode.",
-        false, `🎥 ${m.name} is recording here again`, 'Every motion in the last day was recorded here too.');
+      const t = (m.unrecorded || []).map(x => new Date(x).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
+      await problem('unrec|' + m.name, t.length > 0, `🎥 ${m.name}: ${t.length} motion${t.length === 1 ? '' : 's'} not recorded here`,
+        `At ${t.slice(0, 6).join(', ')} the camera reported motion but this computer made no recording of it. That is a fault here, not a camera setting; it is logged for a fix. The camera app's own copy is kept here.`,
+        false, `🎥 ${m.name} recordings are complete again`, 'Every motion the camera reported in the last day was recorded here.');
+      const key = 'untold|' + m.name, pct = m.of ? Math.round((m.of - m.untold) / m.of * 100) : 100, on = m.untold > 0 && (m.of - m.untold) / m.of < 0.99;
+      const title = `🎥 ${m.name}: camera app reported only ${m.of - m.untold} of ${m.of} motions today`;
+      const body = `The camera recorded ${m.untold} motion${m.untold === 1 ? '' : 's'} it never told this computer about, so nothing could record them here (its own copies are still saved here). Fix in the camera app: ${m.name} → Motion Alerts on, and under Smart Alerts turn alerts on for Other Motion as well as People. To keep your phone quiet, turn off the camera app's notifications in the phone's own settings; this computer still hears them.`;
+      const was = !!st.open[key];
+      await problem(key, on, title, body, false, `🎥 ${m.name} is reporting every motion again`, `The camera app reported ${pct}% of motion in the last day.`);
+      if (on && was) {
+        if (!st.nudged[key]) st.nudged[key] = st.open[key];
+        if (now - st.nudged[key] > 24 * 36e5 && new Date().getHours() >= 9 && new Date().getHours() < 21 && await notify(title + ' (still)', body, false, m.name)) st.nudged[key] = now;
+      } else if (!on) delete st.nudged[key];
     }
     if (h.drive && h.drive.configured) {
       st.driveOff = h.drive.connected ? 0 : st.driveOff || now;

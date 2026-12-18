@@ -248,26 +248,38 @@ if (labeler && process.env.HOMECAM_LABELS !== 'readonly') recorder.start(live.co
 if (labeler) { const sweep = () => archive.sweep(labeler.clips(), labeler.cachedPath, labeler.thumbPath)
   .then(() => archive.tidy({ store: labeler.clips(), alerts: ALERTS, recheck: labeler.deepCheck })).catch(() => {}); setTimeout(sweep, 60e3); setInterval(sweep, 5 * 60e3); }
 
-// Motion the camera maker recorded in the last day that this computer did not record too (its
-// recorder only starts when the camera's motion alert reaches it). Live-view recordings don't
-// count, nor cameras set not to record here. Read by the watchdog to warn about the gap.
+// Motion the camera maker recorded in the last day that this computer did not record too. Each miss
+// is put down to one of two causes, from the camera hub's own event log (events.log, written apart
+// from this app, so it survives restarts here):
+//  - untold: the hub never heard of that motion (the maker sends motion to the hub only as its
+//    motion alerts allow: alerts off, snoozed, or Smart Alerts set to people only). Fixed in the
+//    maker's app, by the owner.
+//  - unrecorded: the hub did hear of it and this computer still has no recording: a fault here.
+// Only clips that ended over 12 minutes ago are judged (a recording here can run 10 minutes before
+// it is filed). Live-view recordings don't count, nor cameras set not to record here.
+const hubHeard = (evs, cam, r) => evs.some(e => e.camera === cam && e.start >= r.start - 20e3 && e.start <= r.start + Math.max(r.dur || 0, 30e3));
 function missedRecordings() {
   if (!labeler) return [];
-  const since = Date.now() - 864e5, all = Object.values(labeler.clips()).filter(r => r.start > since);
+  const since = Date.now() - 864e5, settled = Date.now() - 12 * 60e3, all = Object.values(labeler.clips()).filter(r => r.start > since);
+  const evs = parse().events.filter(e => e.start > since - 60e3);
   const by = {};
   for (const r of all) {
     // the maker's live views are not events; our own recordings of any kind (linked ones too) cover one
     if (r.live || (!r.own && /on_demand/.test(r.kind || ''))) continue;
-    const c = by[r.camera] = by[r.camera] || { name: r.camera, of: 0, missed: 0, own: [] };
+    if (!r.own && r.start + (r.dur || 0) > settled) continue;
+    const c = by[r.camera] = by[r.camera] || { name: r.camera, of: 0, missed: 0, untold: 0, unrecorded: [], own: [] };
     if (r.own) c.own.push(r); else c.of++;
   }
   for (const r of all) {
     const c = by[r.camera];
-    if (!c || r.own || r.live || /on_demand/.test(r.kind || '')) continue;
-    if (!c.own.some(o => o.start < r.start + (r.dur || 0) + 5e3 && o.start + (o.dur || 0) > r.start - 5e3)) c.missed++;
+    if (!c || r.own || r.live || /on_demand/.test(r.kind || '') || r.start + (r.dur || 0) > settled) continue;
+    if (!c.own.some(o => o.start < r.start + (r.dur || 0) + 5e3 && o.start + (o.dur || 0) > r.start - 5e3)) {
+      c.missed++;
+      if (hubHeard(evs, r.camera, r)) c.unrecorded.push(r.start); else c.untold++;
+    }
   }
   return Object.values(by).filter(c => { try { return camsettings.get(c.name).record !== false; } catch { return true; } })
-    .map(({ name, of, missed }) => ({ name, of, missed }));
+    .map(({ name, of, missed, untold, unrecorded }) => ({ name, of, missed, untold, unrecorded: unrecorded.sort((a, b) => a - b) }));
 }
 
 // ---- scorecard: how much of the camera maker's motion this computer catches, and how fast ----
@@ -292,12 +304,13 @@ const dayOf = t => { const d = new Date(t); return `${d.getFullYear()}-${String(
 function perf(days) {
   const d0 = new Date(); d0.setHours(0, 0, 0, 0); const since = d0.getTime() - (days - 1) * 864e5;
   const clips = labeler ? Object.values(labeler.clips()).filter(r => r.start >= since && !r.live && !/on_demand/.test(r.kind || '')) : [];
-  const B = {}, cell = (cam, day) => { const c = (B[cam] = B[cam] || {}); return c[day] = c[day] || { ring: 0, caught: 0, behind: [], alert: [], live: [] }; };
-  const own = clips.filter(r => r.own), maker = clips.filter(r => !r.own);
+  const B = {}, cell = (cam, day) => { const c = (B[cam] = B[cam] || {}); return c[day] = c[day] || { ring: 0, caught: 0, untold: 0, behind: [], alert: [], live: [] }; };
+  const own = clips.filter(r => r.own), maker = clips.filter(r => !r.own), evs = parse().events.filter(e => e.start > since - 60e3);
   for (const r of maker) {
     const c = cell(r.camera, dayOf(r.start)); c.ring++;
     const o = own.filter(x => x.camera === r.camera && x.start < r.start + (r.dur || 0) + 5e3 && x.start + (x.dur || 0) > r.start - 5e3).sort((a, b) => a.start - b.start)[0];
     if (o) { c.caught++; const lag = (o.start - r.start) / 1e3; if (lag > -60 && lag < 300) c.behind.push(Math.max(0, lag)); }
+    else if (!hubHeard(evs, r.camera, r)) c.untold++;   // the maker never told the hub (its alert settings)
   }
   for (const a of ALERTS) {
     if (!a.camera || a.at < since || !['doorbell', 'person', 'animal', 'vehicle', 'motion'].includes(a.kind)) continue;
@@ -305,8 +318,8 @@ function perf(days) {
     if (best) cell(a.camera, dayOf(best.start)).alert.push(Math.max(0, (a.at - best.start) / 1e3));
   }
   for (const l of readJ(PERF_LIVE, [])) if (l.at >= since) cell(l.camera, dayOf(l.at)).live.push(l.ms / 1e3);
-  const sum = cells => { const all = k => cells.flatMap(c => c[k]); const ring = cells.reduce((n, c) => n + c.ring, 0), caught = cells.reduce((n, c) => n + c.caught, 0);
-    return { ring, caught, pct: ring ? Math.round(caught / ring * 100) : null, behind: median(all('behind')), alert: median(all('alert')), alert90: p90(all('alert')), live: median(all('live')), live90: p90(all('live')), lives: all('live').length, alerts: all('alert').length }; };
+  const sum = cells => { const all = k => cells.flatMap(c => c[k]); const ring = cells.reduce((n, c) => n + c.ring, 0), caught = cells.reduce((n, c) => n + c.caught, 0), untold = cells.reduce((n, c) => n + (c.untold || 0), 0);
+    return { ring, caught, untold, pct: ring ? Math.round(caught / ring * 100) : null, behind: median(all('behind')), alert: median(all('alert')), alert90: p90(all('alert')), live: median(all('live')), live90: p90(all('live')), lives: all('live').length, alerts: all('alert').length }; };
   const cams = Object.keys(B).filter(n => { try { return camsettings.get(n).record !== false; } catch { return true; } }).sort();
   const dayList = Array.from({ length: days }, (_, i) => dayOf(since + i * 864e5 + 36e5));
   const out = { days: dayList, cameras: cams.map(n => ({ name: n, total: sum(Object.values(B[n])), byDay: dayList.map(d => B[n][d] ? sum([B[n][d]]) : null) })),
