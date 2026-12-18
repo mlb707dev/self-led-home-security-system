@@ -7,6 +7,10 @@ that talks to Scrypted, plus a single-page app (`dashboard/index.html`, plain JS
 
 - `main` is what runs at home. The home computer checks GitHub every 5 minutes
   (`scripts/autodeploy.js`) and installs the newest `main` automatically.
+- An update waits until no camera is recording (`recorder.recording` in `/health/detail`), at most
+  30 minutes over several runs (`waiting: a camera is recording` in the log): a restart cuts a recording
+  short and misses motion until the dashboard is back. `scripts/autodeploy.js` itself is not deployed:
+  copy it to `~/homecam/autodeploy.js` by hand after changing it.
 - Before installing, every `.js` file must pass `node --check`. After installing, the dashboard must
   answer and stay up for 15 seconds, otherwise the previous version is put back automatically.
 - Only files in `dashboard/` (`*.js`, `*.html`, `icons/`) are deployed. No `npm install` happens on

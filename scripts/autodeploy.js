@@ -4,8 +4,10 @@
 //
 // Every run (launchd starts it every 5 minutes):
 //   1. asks GitHub for the newest commit on the branch (one small request),
-//   2. if it is new: downloads that exact commit, checks every script parses,
-//      backs up the running files, copies the new ones in and restarts the dashboard,
+//   2. if it is new: waits until no camera is recording (a restart mid-recording cut one short and
+//      missed the next motion; it waits at most 30 minutes, over several runs), downloads that exact
+//      commit, checks every script parses, backs up the running files, copies the new ones in and
+//      restarts the dashboard,
 //   3. checks the dashboard answers and stays up; if not, puts the backup back and
 //      remembers that commit as bad so it is not tried again.
 // Only dashboard files are touched; settings, keys, users and recordings never are.
@@ -78,12 +80,28 @@ async function healthy() {
   return ping();
 }
 
+// True when no camera is recording right now (asked of the dashboard itself). Unknown counts as
+// quiet: a dashboard that does not answer is no reason to hold an update back.
+const quiet = () => new Promise(r => {
+  const req = http.get({ host: '127.0.0.1', port: PORT, path: '/health/detail', timeout: 8000 }, res => {
+    let b = ''; res.on('data', d => { b += d; }); res.on('end', () => { try { r(!((JSON.parse(b).recorder || {}).recording || []).length); } catch { r(true); } });
+  });
+  req.on('error', () => r(true)); req.on('timeout', () => { req.destroy(); r(true); });
+});
+async function waitQuiet(st) {
+  for (let i = 0; i < 24; i++) { if (await quiet()) return true; await wait(10e3); }   // up to 4 minutes this run
+  st.waitSince = st.waitSince || Date.now();
+  return Date.now() - st.waitSince > 30 * 60e3;   // still busy after 30 minutes: go ahead anyway
+}
+
 async function main() {
   const st = readState();
   const sha = (await get(`https://api.github.com/repos/${REPO}/commits/${BRANCH}`, 'application/vnd.github.sha')).toString().trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('unexpected reply for latest commit');
   st.checked = Date.now();
-  if (sha === st.deployed || (st.failed || []).includes(sha)) { writeState(st); return; }
+  if (sha === st.deployed || (st.failed || []).includes(sha)) { delete st.waitSince; writeState(st); return; }
+  if (!(await waitQuiet(st))) { writeState(st); log(`waiting: a camera is recording (${sha.slice(0, 7)})`); return; }
+  delete st.waitSince;
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hc-deploy-'));
   try {
@@ -106,6 +124,7 @@ async function main() {
     fs.rmSync(PREV, { recursive: true, force: true }); fs.mkdirSync(PREV, { recursive: true });
     copyFiles(LIVE, PREV, running);
     copyFiles(src, LIVE, files);
+    if (!(await quiet())) await waitQuiet({});   // a recording began during the download: let it finish (4 min at most)
     restart();
     if (await healthy()) {
       st.previous = st.deployed; st.deployed = sha; st.deployedAt = Date.now(); delete st.lastError;
