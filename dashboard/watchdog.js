@@ -81,7 +81,7 @@ function outage(key, on, title, body) {
 }
 const lasted = ms => { const m = Math.round(ms / 60e3); return m < 1 ? 'under a minute' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + (m % 60 ? m % 60 + ' min' : '') : Math.round(m / 144) / 10 + ' days'; };
 const at = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-// A problem is reported once when it starts and once when it clears.
+// A problem is reported when it starts, again once a day while open, and (urgent ones only) when it clears.
 // info / okInfo: details for the card the alert opens (since when, why, battery, last recording).
 async function problem(key, on, title, body, urgent, okTitle, okBody, info, okInfo) {
   const camera = key.includes('|') ? key.split('|')[1] : null;
@@ -95,6 +95,11 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
     if (Date.now() - (st.nudged[key] || was) > 24 * 36e5 && await notify(`${title} (still, ${lasted(Date.now() - was)})`, body, urgent, camera, info)) st.nudged[key] = Date.now();
   }
   else if (!on && was) { delete st.open[key]; if (st.nudged) delete st.nudged[key];
+    // The all-clear goes to phones only after something that was really down (urgent). A routine
+    // notice closing (coverage, battery drain, backup hiccup, self-check) is only recorded in
+    // outages.json for System health: "recordings are complete again, down 4 h" after two misses
+    // aged out of the day read as an outage that never happened, and was one more alert to clear.
+    if (!urgent) return;
     const since = rec ? rec.start : was, how = ` Down ${lasted(Date.now() - since)} (${at(since)} to ${at(Date.now())}).`;
     await notify(okTitle || '✅ Back to normal', (okBody || title.replace(/^\S+\s/, '') + ' is resolved.') + how, urgent, camera, typeof okInfo === 'function' ? okInfo(was) : okInfo); }
 }

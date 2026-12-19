@@ -126,7 +126,12 @@ async function open(connect, id) {
     // phone hardware decoders refuse. Full camera resolution up to 1080p, and enough bits that the
     // grain of a night (infrared) picture doesn't turn to blotches (720p at 2 Mbit/s did).
     '-map', '0:v:0', ...(silent(id) ? [] : ['-map', '0:a:0?']),
-    '-vf', "scale='min(1920,iw)':-2", '-c:v', process.env.HOMECAM_LIVE_ENCODER || 'h264_videotoolbox', '-realtime', '1', '-b:v', process.env.HOMECAM_LIVE_BITRATE || '4500k', '-maxrate', '6000k', '-bufsize', '6000k',
+    // A stream that joins between whole pictures, or whose first whole picture was damaged on the
+    // link, decodes to flat grey for seconds (4.5 s on a doorbell at night) and the phone showed it
+    // as the live picture. In the first 240 frames only, near-blank pictures (detail under 0.35;
+    // grey ~0.17, a night picture 0.85) are dropped: the phone keeps the still until a real picture
+    // arrives. Limited to the start so a genuinely blank scene can never freeze the stream.
+    '-vf', "entropy=enable='lt(n,240)',metadata=mode=select:key=lavfi.entropy.normalized_entropy.normal.Y:value=0.35:function=greater:enable='lt(n,240)',scale='min(1920,iw)':-2", '-c:v', process.env.HOMECAM_LIVE_ENCODER || 'h264_videotoolbox', '-realtime', '1', '-b:v', process.env.HOMECAM_LIVE_BITRATE || '4500k', '-maxrate', '6000k', '-bufsize', '6000k',
     '-g', '40', '-bf', '0', '-profile:v', 'main',
     ...(silent(id) ? ['-an'] : ['-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-ar', '48000']),
     '-f', 'mp4', '-movflags', 'empty_moov+default_base_moof+frag_keyframe', '-frag_duration', '200000', '-flush_packets', '1', 'pipe:1'];

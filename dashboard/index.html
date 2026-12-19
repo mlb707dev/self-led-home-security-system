@@ -675,7 +675,7 @@ function renderCam(name) {
   wire(); paintAlertCard();
   { const h = document.querySelector('.hero'); if (h) zoomable(h, h, () => h.querySelector('video, img'), name, { doubleTap:true }); }
   // Live starts by itself when a camera is opened (unless it was stopped on this visit).
-  if (d.id && d.online !== false && S.liveOff !== name && !(S.focus && (S.focus.play || S.focus.noLive) && S.focus.camera === name)) setTimeout(() => { if (route() === name) startLive(d.id); }, 0);
+  if (d.id && d.online !== false && S.liveOff !== name && !(S.focus && (S.focus.play || S.focus.noLive) && S.focus.camera === name)) setTimeout(() => { if (route() === name) { S.liveVia = S.liveVia || 'auto'; startLive(d.id); } }, 0);
 }
 function sirenSlot(name) {
   const s = sirenFor(name); if (!s) return '';

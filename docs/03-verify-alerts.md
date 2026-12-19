@@ -119,7 +119,10 @@ Neighborhood alerts have a level per phone under ☰ → Notifications → Local
 
 Every problem the home computer notices (a camera down or low, the recording drive unplugged,
 backup stuck, power out, the app or camera hub not answering) is kept for a year, from when it
-was noticed to when it cleared. The "Back to normal" alert says how long it lasted. Menu →
+was noticed to when it cleared. Only something that was really down (a camera, the app, the camera
+hub, power, internet, the drive or the disk) sends a "back up" / "Back to normal" alert, with how long
+it lasted; routine notices (coverage, battery drain, backup hiccups, self-checks) close quietly and
+are only listed here. Menu →
 Settings → **🩺 System health** shows anything wrong right now, then the past 7 days, 30 days or
 year: each problem with its times and length, and a total per kind.
 
@@ -165,8 +168,8 @@ The watchdog runs every minute on its own (separate from the app) and repairs wh
 - The home computer itself off (power cut, shut down, crash): when it starts again the watchdog records the whole gap as an outage and your phone gets "🖥️ Home computer is back on" with how long it was off. So the monthly recap is complete without the outside service's own report.
 - A backup upload that fails is retried on its own (big recordings in 16 MB pieces); the backup trims its oldest everyday clips before it fills; the recording drive and disk are trimmed automatically.
 
-The watchdog also watches how the app itself behaves (`self` in the health report), one alert when
-something starts and one when it clears:
+The watchdog also watches how the app itself behaves (`self` in the health report): one alert when
+something starts, repeated once a day while it lasts; it clears quietly (System health shows when):
 
 - 📣 4 or more alerts from one camera in 30 minutes.
 - 👻 2 or more person alerts in a day where neither the recording here nor the camera app's own shows a person.
@@ -194,7 +197,10 @@ To send one now as a test: `node ~/homecam/dashboard/recap.js --now` (last 30 da
 ## Watching a recording
 
 Every live view is recorded too, from when you open it until you close it, and shows in Recent
-activity as a 📺 **Live view** card for that camera. It never sends an alert. When live view closes, the recording is repackaged in a couple of seconds into an ordinary video file, so it replays straight away.
+activity as a 📺 **Live view** card for that camera. It never sends an alert.
+If the camera's stream starts between whole pictures, or its first whole picture arrives damaged
+over Wi-Fi, the first seconds decode to flat grey; those blank pictures are skipped (only in the
+first few seconds), so the still picture and "Connecting…" stay up until the real picture arrives. When live view closes, the recording is repackaged in a couple of seconds into an ordinary video file, so it replays straight away.
 
 
 Tap the picture to pause or play. The buttons on the picture are ⏸/▶, the speed button (it shows
