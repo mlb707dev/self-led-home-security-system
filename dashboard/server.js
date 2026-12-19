@@ -602,7 +602,7 @@ http.createServer(async (req, res) => {
         const o = optBy.get(c.camera); return (o && labeler.relabel(c, o)) || c.labels || {};
       };
       self = selfcheck({ now: Date.now(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
-        labelsOf, battery: cameras.filter(c => c.battery != null).map(c => c.name), recErrors: recorder.status().errors || [], pairFails, cloud: cloud && cloud.status ? cloud.status() : null, rssMB: Math.round(process.memoryUsage().rss / 1e6) });
+        labelsOf, battery: cameras.filter(c => c.battery != null).map(c => c.name), recErrors: recorder.status().errors || [], pairFails, live: readJ(PERF_LIVE, []).filter(x => Date.now() - x.at < 864e5), streamIssues: readJ(STREAM_ISSUES, []).filter(x => Date.now() - x.at < 864e5), cloud: cloud && cloud.status ? cloud.status() : null, rssMB: Math.round(process.memoryUsage().rss / 1e6) });
     } catch (e) { console.log(new Date().toISOString(), 'selfcheck failed', String(e.message || e).slice(0, 120)); }
     let diskFreeGB = null; try { const s = fs.statfsSync(HOME); diskFreeGB = +(s.bavail * s.bsize / 1e9).toFixed(1); } catch {}
     const evs = merged().events;

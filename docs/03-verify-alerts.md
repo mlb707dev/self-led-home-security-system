@@ -180,6 +180,7 @@ something starts, repeated once a day while it lasts; it clears quietly (System 
 - 🔐 5 or more wrong pairing or invite links in a day.
 - ☁️ The backup removing clips under a week old to stay under its ceiling.
 - 🧠 The app using over 1.5 GB of memory.
+- 📺 2 or more live views from one camera in a day that dropped, never showed a picture, or took over 8 seconds (15 for a battery camera) to show one.
 
 ### Monthly recap by email
 

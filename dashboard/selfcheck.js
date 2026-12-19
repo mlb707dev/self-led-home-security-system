@@ -13,6 +13,8 @@
 //   recErrors: [{ t, name, what }]                          recorder: stream ended early, empty, could not start
 //   pairFails: [times]                                       wrong pairing or invite links
 //   rssMB:     dashboard memory
+//   live:      [{ at, camera, ms }]                         phones' time from opening live view to a moving picture
+//   streamIssues: [{ at, kind, camera }]                    live views that dropped or never showed a picture
 // }
 const CAM_ALERTS = ['person', 'animal', 'vehicle', 'motion'];
 const MIN = 60e3, HOUR = 36e5;
@@ -76,6 +78,19 @@ function selfcheck(d) {
         `By linked recordings (${Object.entries(why).map(([k, n]) => `${k} ${n}`).join(', ')}). Each wake costs battery.`,
         `🔋 ${cam} wake-ups are back to normal`, 'Fewer than 6 in the last two hours.');
     }
+
+    // 10. Live view unreliable: 2+ live views in a day that dropped by themselves, never showed a
+    // picture, or took over 8 s (15 s for a battery camera, which has to wake) to show one, timed on
+    // the phone. A single one is repaired on the spot (the page reconnects by itself, a grey start
+    // is skipped); a second means something is wrong with the camera's link or this computer.
+    const slowAt = (d.battery || []).includes(cam) ? 15e3 : 8e3;
+    const bad = [
+      ...(d.streamIssues || []).filter(x => x.camera === cam && now - x.at < 24 * HOUR).map(x => ({ at: x.at, what: x.kind === 'drop' ? 'dropped' : 'no picture' })),
+      ...(d.live || []).filter(x => x.camera === cam && now - x.at < 24 * HOUR && x.ms > slowAt).map(x => ({ at: x.at, what: `${Math.round(x.ms / 1000)} s to show` })),
+    ].sort((a, b) => a.at - b.at);
+    flag('live|' + cam, bad.length >= 2, `📺 ${cam} live view is unreliable`,
+      `${bad.length} live views in the last day: ${bad.slice(-6).map(x => `${time(x.at)} ${x.what}`).join(', ')}. Each one reconnected by itself; usually weak Wi-Fi at the camera.`,
+      `📺 ${cam} live view is reliable again`, 'No dropped or slow live views in the last day.');
   }
 
   // 7. Security: repeated wrong pairing or invite links (5+ in a day).
