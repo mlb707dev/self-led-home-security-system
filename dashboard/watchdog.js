@@ -227,9 +227,11 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
       await problem('drive', !!st.driveOff && now - st.driveOff > 10 * 60e3, '💾 Recording drive is unplugged', 'Clips are kept on the computer and in the cloud until it is back.', true);
     }
     if (h.cloud && h.cloud.configured) {
-      // Failing means stuck: a clip still not sent after an hour of retries, or nothing at all sent for
-      // 30 minutes while there are errors. A slow or dropped upload that is retried and lands isn't.
-      const stuck = !!h.cloud.lastError && ((h.cloud.stuckSince && now - h.cloud.stuckSince > 60 * 60e3) || (!h.cloud.stuckSince && st.cloudErr && now - st.cloudErr > 30 * 60e3) || (h.cloud.lastUpload && now - h.cloud.lastUpload > 30 * 60e3 && st.cloudErr && now - st.cloudErr > 30 * 60e3));
+      // Failing means the backup has stopped: nothing sent for 30 minutes while there are errors, or
+      // one clip still refused after 6 hours of retries every 5 minutes. One clip the storage service
+      // refuses for a while ("internal error") while every other clip goes up is not worth a phone
+      // alert: it went off for one such clip that then went up on its own.
+      const stuck = !!h.cloud.lastError && ((h.cloud.stuckSince && now - h.cloud.stuckSince > 6 * 36e5) || (!h.cloud.stuckSince && st.cloudErr && now - st.cloudErr > 30 * 60e3) || ((h.cloud.retrying || 0) >= 2 && h.cloud.lastUpload && now - h.cloud.lastUpload > 30 * 60e3 && st.cloudErr && now - st.cloudErr > 30 * 60e3));
       st.cloudErr = h.cloud.lastError ? st.cloudErr || now : 0;
       await problem('cloud', stuck, '☁️ Offsite backup is failing', `${String(h.cloud.lastError || '').slice(0, 140)}. Retried automatically (big recordings in 16 MB pieces, each tried again on its own); every recording stays on this computer and the drive meanwhile. You'll hear when it is sending again.`, false);
     }

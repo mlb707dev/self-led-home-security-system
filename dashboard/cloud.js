@@ -274,8 +274,9 @@ async function pump() {
     // newest first: the clip that matters most is usually the latest
     const ids = Object.keys(store).sort((a, b) => store[b].start - store[a].start);
     const since = Date.now() - RECENT_DAYS * 864e5;
-    // One clip that fails (a dropped connection, a slow moment) no longer holds up the rest: it is
-    // retried later (1, 2, 4 ... up to 30 minutes apart) while the others carry on.
+    // One clip that fails (a dropped connection, a slow moment, the service's own "internal error")
+    // no longer holds up the rest: it is retried later (1, 2, 4, then every 5 minutes) while the others
+    // carry on. 30 minutes apart once left one clip unsent for an hour after the service had recovered.
     const one = async (id, r, cls) => {
       const k = `${cls}/${id}.hce`, f = fails[k];
       if (f && Date.now() < f.next) return;
@@ -283,7 +284,7 @@ async function pump() {
       catch (e) {
         if (/ceiling|not set up/.test(e.message)) throw e;
         const n = f ? f.n + 1 : 1;
-        fails[k] = { n, first: f ? f.first : Date.now(), next: Date.now() + Math.min(30, 2 ** (n - 1)) * 60e3, err: String(e.message || e).slice(0, 160) };
+        fails[k] = { n, first: f ? f.first : Date.now(), next: Date.now() + Math.min(5, 2 ** (n - 1)) * 60e3, err: String(e.message || e).slice(0, 160) };
         if (n === 1 || n % 5 === 0) console.log(new Date().toISOString(), 'cloud: send failed', k, `(try ${n})`, String(e.message || e).slice(0, 160));
       }
     };

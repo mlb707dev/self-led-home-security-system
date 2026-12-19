@@ -122,8 +122,11 @@ For example, a home with about 60 clips a day at ~12 MB makes ~0.7 GB a day. Thi
 
 ## When an upload fails
 
-A slow or dropped upload is retried by itself (1, 2, 4 ... up to 30 minutes apart) while newer
-clips keep going, and long recordings get as much time as their size needs. The "Offsite backup is
-failing" alert only comes when a clip is still not sent after an hour of tries, or nothing at all
-has gone up for 30 minutes: then check the computer's internet connection and the bucket's
-access key.
+A slow or dropped upload is retried by itself (1, 2, 4, then every 5 minutes) while newer clips
+keep going, and long recordings get as much time as their size needs. Storage services sometimes
+refuse one file for a while with their own "internal error" (500); that clears by itself and is
+not alerted. The "Offsite backup is failing" alert only comes when the backup has really stopped:
+every upload failing for 30 minutes, several clips failing with nothing sent for 30 minutes, or
+one clip still refused after 6 hours. Then check the computer's internet connection and the
+bucket's access key. Every clip stays on the computer and the drive meanwhile; the clips
+being retried and their error are in `/health/detail` (`cloud.failing`) and the app's log.
