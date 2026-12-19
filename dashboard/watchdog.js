@@ -87,7 +87,14 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
   const camera = key.includes('|') ? key.split('|')[1] : null;
   const was = st.open[key], rec = outage(key, on, title, body);
   if (on && !was) { if (await notify(title, body, urgent, camera, info)) st.open[key] = Date.now(); }
-  else if (!on && was) { delete st.open[key];
+  // Still not fixed a day later: say so again, once a day, with how long it has lasted (routine ones in
+  // the daytime, through notify()). One alert at the start and then silence let a camera go 11 days
+  // recorded here 7% of the time after a single notice.
+  else if (on && was) {
+    st.nudged = st.nudged || {};
+    if (Date.now() - (st.nudged[key] || was) > 24 * 36e5 && await notify(`${title} (still, ${lasted(Date.now() - was)})`, body, urgent, camera, info)) st.nudged[key] = Date.now();
+  }
+  else if (!on && was) { delete st.open[key]; if (st.nudged) delete st.nudged[key];
     const since = rec ? rec.start : was, how = ` Down ${lasted(Date.now() - since)} (${at(since)} to ${at(Date.now())}).`;
     await notify(okTitle || '✅ Back to normal', (okBody || title.replace(/^\S+\s/, '') + ' is resolved.') + how, urgent, camera, typeof okInfo === 'function' ? okInfo(was) : okInfo); }
 }
@@ -203,10 +210,8 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
     // Motion the camera recorded that this computer has no recording of, by cause (server.js
     // missedRecordings()). A fault here (the hub heard the motion, nothing was recorded) alerts on a
     // single miss. Motion the maker never reported to the hub alerts once coverage falls under 99%,
-    // with the fix in the maker's app, and is repeated each day while it lasts: it once stayed open
-    // 11 days after a single alert while one camera was recorded here 7% of the time.
+    // with the fix in the maker's app (repeated daily while open, like every problem: see problem()).
     for (const k of Object.keys(st.open)) if (k.startsWith('miss|')) { outage(k, false); delete st.open[k]; }   // older single check
-    st.nudged = st.nudged || {};
     for (const m of h.missed || []) {
       const t = (m.unrecorded || []).map(x => new Date(x).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
       await problem('unrec|' + m.name, t.length > 0, `🎥 ${m.name}: ${t.length} motion${t.length === 1 ? '' : 's'} not recorded here`,
@@ -215,12 +220,7 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
       const key = 'untold|' + m.name, pct = m.of ? Math.round((m.of - m.untold) / m.of * 100) : 100, on = m.untold > 0 && (m.of - m.untold) / m.of < 0.99;
       const title = `🎥 ${m.name}: camera app reported only ${m.of - m.untold} of ${m.of} motions today`;
       const body = `The camera recorded ${m.untold} motion${m.untold === 1 ? '' : 's'} it never told this computer about, so nothing could record them here (its own copies are still saved here). Fix in the camera app: ${m.name} → Motion Alerts on, and under Smart Alerts turn alerts on for Other Motion as well as People. To keep your phone quiet, turn off the camera app's notifications in the phone's own settings; this computer still hears them.`;
-      const was = !!st.open[key];
       await problem(key, on, title, body, false, `🎥 ${m.name} is reporting every motion again`, `The camera app reported ${pct}% of motion in the last day.`);
-      if (on && was) {
-        if (!st.nudged[key]) st.nudged[key] = st.open[key];
-        if (now - st.nudged[key] > 24 * 36e5 && new Date().getHours() >= 9 && new Date().getHours() < 21 && await notify(title + ' (still)', body, false, m.name)) st.nudged[key] = now;
-      } else if (!on) delete st.nudged[key];
     }
     if (h.drive && h.drive.configured) {
       st.driveOff = h.drive.connected ? 0 : st.driveOff || now;

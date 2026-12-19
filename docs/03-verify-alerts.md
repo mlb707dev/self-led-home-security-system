@@ -52,7 +52,8 @@ event log:
 
 The watchdog sends an alert for each: a fault here on a single miss ("motion not recorded
 here", with the times), and never-reported motion once a camera falls under 99% for the day,
-with the fix. A never-reported alert is repeated each day (daytime) until it clears.
+with the fix. Like every watchdog alert, it is repeated once a day while the problem lasts
+(marked "still", with how long), so nothing can sit open for weeks after a single notice.
 
 ## What a tapped alert opens
 
