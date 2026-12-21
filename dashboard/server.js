@@ -1279,10 +1279,23 @@ async function fastLook(name, jpg, rec) {
   rec.hits = rec.hits || {};
   for (const kind of ['person', 'animal']) {
     if (cs.show[kind] === false || (rec.alerted || {})[kind]) continue;
-    const best = Math.max(0, ...dets.filter(d => d.c === kind && d.s >= opt.min && opt.keep(d)).map(d => d.s));
+    let best = Math.max(0, ...dets.filter(d => d.c === kind && d.s >= opt.min && opt.keep(d)).map(d => d.s)), early = false;
+    // First 15 s after the motion: the stream here starts 0-7 s late (no prebuffer on cameras that
+    // stop detecting while streaming) and its first pictures are poor, so a person already at the
+    // door scored 0.41-0.45 and was only alerted minutes later from the maker's clip (6 of 43 person
+    // alerts in a week). There, a person from 0.4 up seen twice at least 1.5 s apart (in the zones)
+    // alerts too. Replayed on a week of recordings: 15 people otherwise not alerted, no false ones.
+    if (!best && kind === 'person' && opt.min > 0.4 && Date.now() - rec.trigger < 15e3) {
+      const weak = Math.max(0, ...dets.filter(d => d.c === 'person' && d.s >= 0.4 && opt.keep(d)).map(d => d.s));
+      if (!weak) continue;
+      if (!rec.weakAt) { rec.weakAt = Date.now(); continue; }
+      if (Date.now() - rec.weakAt < 1500) continue;
+      best = weak; early = true;
+    }
     if (!best) continue;
     rec.hits[kind] = (rec.hits[kind] || 0) + 1;
-    if (best < opt.strong && rec.hits[kind] < 2) continue;
+    if (!early && best < opt.strong && rec.hits[kind] < 2) continue;
+    if (early) console.log(new Date().toISOString(), 'person alert', name, `early sighting ${best.toFixed(2)} at +${Math.round((Date.now() - rec.trigger) / 1000)}s`);
     (rec.alerted = rec.alerted || {})[kind] = true;
     FAST.set(kind + '|' + name, Date.now());
     if (kind === 'person') warmCamera(name, 60e3, true);   // a tap on the alert lands on a picture already moving

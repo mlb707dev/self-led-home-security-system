@@ -57,13 +57,13 @@ function selfcheck(d) {
     // can be missed; linked cameras are then woken anyway).
     const slow = clips.filter(c => c.camera === cam && c.own && c.looks && now - c.start < HOUR && c.looks.n >= 5 && c.looks.ms > 700);
     flag('slow|' + cam, slow.length >= 3, `🐢 ${cam} picture checks are slow`,
-      `${slow.length} recordings in the last hour took as long as ${Math.max(...slow.map(c => c.looks.ms), 0)} ms a picture (normally about 100-300). The computer may be overloaded.`,
+      `${slow.length} recordings in the last hour took as long as ${Math.max(...slow.map(c => c.looks.ms), 0)} ms a picture (normally about 100-300). The computer may be overloaded; the app is restarted automatically if it lasts 30 minutes.`,
       `🐢 ${cam} picture checks are back to speed`, 'Normal speed in the last hour.');
 
     // 5. Recordings failing: 3+ in an hour that ended early, came to nothing or could not start.
     const fails = (d.recErrors || []).filter(e => e.name === cam && now - e.t < HOUR);
     flag('recfail|' + cam, fails.length >= 3, `🎞️ ${cam} recordings are failing`,
-      `${fails.length} in the last hour: ${[...new Set(fails.map(e => e.what))].join(', ')}. Usually weak Wi-Fi at the camera; each is retried.`,
+      `${fails.length} in the last hour: ${[...new Set(fails.map(e => e.what))].join(', ')}. Usually weak Wi-Fi at the camera; each is retried, and the camera hub is restarted automatically if it lasts 30 minutes.`,
       `🎞️ ${cam} is recording normally again`, 'No failed recordings in the last hour.');
 
     // 6. Battery camera woken too often by its links: 6+ linked recordings in two hours.
@@ -89,7 +89,7 @@ function selfcheck(d) {
       ...(d.live || []).filter(x => x.camera === cam && now - x.at < 24 * HOUR && x.ms > slowAt).map(x => ({ at: x.at, what: `${Math.round(x.ms / 1000)} s to show` })),
     ].sort((a, b) => a.at - b.at);
     flag('live|' + cam, bad.length >= 2, `📺 ${cam} live view is unreliable`,
-      `${bad.length} live views in the last day: ${bad.slice(-6).map(x => `${time(x.at)} ${x.what}`).join(', ')}. Each one reconnected by itself; usually weak Wi-Fi at the camera.`,
+      `${bad.length} live views in the last day: ${bad.slice(-6).map(x => `${time(x.at)} ${x.what}`).join(', ')}. Each one reconnected by itself; usually weak Wi-Fi at the camera. The camera hub is restarted automatically if it lasts 30 minutes.`,
       `📺 ${cam} live view is reliable again`, 'No dropped or slow live views in the last day.');
   }
 
@@ -108,7 +108,7 @@ function selfcheck(d) {
 
   // 9. Efficiency: the app itself using a lot of memory (leaks show up as steady growth).
   flag('memory', d.rssMB > 1500, `🧠 Home security app is using ${d.rssMB} MB of memory`,
-    'Much more than usual (a few hundred MB). It keeps working; it will be restarted overnight if it keeps growing.',
+    'Much more than usual (a few hundred MB). It keeps working; it is restarted automatically after 30 minutes, once no camera is recording.',
     '🧠 App memory is back to normal', `${d.rssMB} MB now.`);
   return out;
 }

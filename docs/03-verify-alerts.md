@@ -174,6 +174,16 @@ The watchdog runs every minute on its own (separate from the app) and repairs wh
 - The home computer itself off (power cut, shut down, crash): when it starts again the watchdog records the whole gap as an outage and your phone gets "🖥️ Home computer is back on" with how long it was off. So the monthly recap is complete without the outside service's own report.
 - A backup upload that fails is retried on its own (big recordings in 16 MB pieces); the backup trims its oldest everyday clips before it fills; the recording drive and disk are trimmed automatically.
 
+Person alerts come from the live picture check within seconds. A person already in view when the
+recording starts (the camera's stream reaches this computer a few seconds after the motion, and its
+first pictures are poor) is alerted on a weaker sighting seen twice, 1.5 seconds apart, in the first
+15 seconds.
+
+When a problem with a known fix lasts 30 minutes, the watchdog applies it itself: it restarts the
+app for growing memory, slow picture checks or a stopped backup, and restarts the camera hub for
+failing recordings or unreliable live view. It only does this while no camera is recording, at most
+once every 6 hours per fix, and the alert then says what was done.
+
 The watchdog also watches how the app itself behaves (`self` in the health report): one alert when
 something starts, repeated once a day while it lasts; it clears quietly (System health shows when):
 

@@ -81,10 +81,35 @@ function outage(key, on, title, body) {
 }
 const lasted = ms => { const m = Math.round(ms / 60e3); return m < 1 ? 'under a minute' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + (m % 60 ? m % 60 + ' min' : '') : Math.round(m / 144) / 10 + ' days'; };
 const at = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// Auto-repair: a problem with a known fix that has lasted 30 minutes gets that fix, only while no
+// camera is recording (a restart cuts a recording short and misses motion until it is back) and at
+// most once every 6 hours per fix, so it can never loop. The alert then says what was done.
+const FIXES = [
+  [/^memory$/, 'app.homecam.dashboard', 'the app was restarted'],          // growing memory: a leak
+  [/^slow\|/, 'app.homecam.dashboard', 'the app was restarted'],           // picture checks stuck slow
+  [/^cloud$/, 'app.homecam.dashboard', 'the app was restarted'],           // backup stopped (a restart cleared a stuck upload before)
+  [/^recfail\|/, 'app.scrypted.server', 'the camera hub was restarted'],   // streams from the hub failing
+  [/^live\|/, 'app.scrypted.server', 'the camera hub was restarted'],      // live views dropping or not starting
+];
+async function autoRepair(h, now) {
+  const recording = !!(h.recorder && (h.recorder.recording || []).length);
+  st.fixAt = st.fixAt || {}; st.fixed = st.fixed || {};
+  for (const [key, since] of Object.entries(st.onSince || {})) {
+    const f = FIXES.find(([re]) => re.test(key)); if (!f) continue;
+    if (now - since < 30 * 60e3 || recording || now - (st.fixAt[f[1]] || 0) < 6 * 36e5) continue;
+    st.fixAt[f[1]] = now; st.fixed[key] = { at: now, what: f[2] };
+    log(`auto-repair ${key}: ${f[2]}`); kick(f[1]);
+    return;   // one fix a run: the next run sees its effect
+  }
+}
 // A problem is reported when it starts, again once a day while open, and (urgent ones only) when it clears.
 // info / okInfo: details for the card the alert opens (since when, why, battery, last recording).
 async function problem(key, on, title, body, urgent, okTitle, okBody, info, okInfo) {
   const camera = key.includes('|') ? key.split('|')[1] : null;
+  // since when it has been on (even while a routine alert waits for daytime), for autoRepair()
+  st.onSince = st.onSince || {}; if (on) st.onSince[key] = st.onSince[key] || Date.now(); else delete st.onSince[key];
+  if (on && st.fixed && st.fixed[key]) body += ` Repaired automatically at ${at(st.fixed[key].at)} (${st.fixed[key].what}); still being watched.`;
+  if (!on && st.fixed) delete st.fixed[key];
   const was = st.open[key], rec = outage(key, on, title, body);
   if (on && !was) { if (await notify(title, body, urgent, camera, info)) st.open[key] = Date.now(); }
   // Still not fixed a day later: say so again, once a day, with how long it has lasted (routine ones in
@@ -248,6 +273,7 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
       st.cloudErr = h.cloud.lastError ? st.cloudErr || now : 0;
       await problem('cloud', stuck, '☁️ Offsite backup is failing', `${String(h.cloud.lastError || '').slice(0, 140)}. Retried automatically (big recordings in 16 MB pieces, each tried again on its own); every recording stays on this computer and the drive meanwhile. You'll hear when it is sending again.`, false);
     }
+    await autoRepair(h, now);
     // Self-repair of the camera link: the hub answers but every camera reads offline for 10 minutes
     // (at most once an hour), or no camera event for 12 hours (at most every 6 hours): restart the hub.
     const cams = h.cameras || [], allOff = cams.length > 0 && cams.every(d => d.online === false);
