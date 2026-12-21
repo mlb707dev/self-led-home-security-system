@@ -60,8 +60,12 @@ function week(d, a, b) {
   const maker = clips.filter(r => !r.own && r.start >= a && r.start < b && recorded(r.camera)), own = clips.filter(r => r.own);
   const C = {}, cam = n => C[n] = C[n] || { name: n, ring: 0, caught: 0, behind: [], alert: [], drain: null, level: null, drops: 0, nostart: 0, slow: 0, lives: 0, down: 0, downMs: 0 };
   for (const r of maker) {
-    const c = cam(r.camera); c.ring++;
+    const c = cam(r.camera);
     const o = own.filter(x => x.camera === r.camera && x.start < r.start + (r.dur || 0) + 5e3 && x.start + (x.dur || 0) > r.start - 5e3).sort((p, q) => p.start - q.start)[0];
+    // a missed one with nothing in it (wind, light, rain; labelled here) is not a gap and not counted
+    // (a fault here is still alerted daily by the watchdog's unrec| check, empty or not)
+    if (!o && r.labeled && !Object.keys(r.labels || {}).length) continue;
+    c.ring++;
     if (o) { c.caught++; const lag = (o.start - r.start) / 1e3; if (lag > -60 && lag < 300) c.behind.push(Math.max(0, lag)); }
   }
   const allMaker = clips.filter(r => !r.own);

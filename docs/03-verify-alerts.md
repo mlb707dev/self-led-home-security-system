@@ -46,7 +46,11 @@ event log:
   scheduled off, or Smart Alerts (or similar) set to people only. The fix is in the maker's app:
   motion alerts on, and alerts for other motion as well as people. To keep your phone quiet, turn
   off the maker app's notifications in the phone's own settings; the hub still hears them. The
-  maker's own copies of these clips are still downloaded and kept here.
+  maker's own copies of these clips are still downloaded and kept here. Once the maker's copy has
+  been checked here, a missed motion with nothing in it (no person, vehicle or animal: wind, light,
+  rain) is listed apart and not counted in the percentage, and only misses with something in them
+  raise the watchdog's notice. A person the maker caught and this computer did not record always
+  has its own alert.
 - **Reported but not recorded**: the hub heard the motion and there is still no recording here.
   That is a fault in this app.
 
@@ -150,8 +154,10 @@ health. Each week's numbers are kept a year.
 
 ### Battery watch
 
-Battery cameras are checked every minute. If one uses 6% or more in a day, your phone gets one
-alert ("battery draining fast") that lists what woke it: the camera app's own linked recordings,
+Battery cameras are checked every minute. If one uses 6% or more in a day and isn't keeping up
+(its daily high is falling, or it is under half), your phone gets one alert, with when it will be
+low at that rate. A solar-charged camera that dips at night and is back to its high by afternoon is
+normal use and does not alert. The alert ("battery draining fast") that lists what woke it: the camera app's own linked recordings,
 its own motion, recordings made here and live views, and names the main cause. The most common is
 the camera app's **Linked Devices**, where another camera (often the doorbell) wakes this one on
 every motion; turn it off in that camera's Device Settings. A live picture of a battery camera

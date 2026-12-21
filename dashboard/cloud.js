@@ -277,8 +277,9 @@ async function pump() {
     // One clip that fails (a dropped connection, a slow moment, the service's own "internal error")
     // no longer holds up the rest: it is retried later (1, 2, 4, then every 5 minutes) while the others
     // carry on. 30 minutes apart once left one clip unsent for an hour after the service had recovered.
+    const tried = new Set();   // every copy this pass still wants
     const one = async (id, r, cls) => {
-      const k = `${cls}/${id}.hce`, f = fails[k];
+      const k = `${cls}/${id}.hce`, f = fails[k]; tried.add(k);
       if (f && Date.now() < f.next) return;
       try { await put(id, r, cls); delete fails[k]; }
       catch (e) {
@@ -301,7 +302,10 @@ async function pump() {
         ledger['thumb/' + id + '.hce'] = { size: body.length, at: Date.now(), cls: 'thumb' }; saveLedger(); thumbs++; } catch { break; }
     }
     if (Date.now() - (state.settingsTry || 0) > 36e5) { state.settingsTry = Date.now(); await backupSettings().catch(e => { state.settingsError = String(e.message || e).slice(0, 160); saveState(); }); }
-    for (const k of Object.keys(fails)) if (!ledger[k] && !store[k.replace(/^\w+\/|\.hce$/g, '')]) delete fails[k];   // gone from this computer
+    // A copy no longer wanted leaves the retry list: the clip is gone from this computer, or its
+    // 30-day copy became unnecessary because a permanent (keep) copy went up. Left in, one such entry
+    // showed "Offsite backup is failing" for 1.5 days while every recording was safely sent.
+    for (const k of Object.keys(fails)) if (!tried.has(k)) delete fails[k];
     if (Date.now() - lastExpire > 36e5) { await expire(); lastExpire = Date.now(); }
     await dedupe();
     await trim();

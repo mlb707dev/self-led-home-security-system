@@ -182,11 +182,15 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
     // A battery camera draining fast (6+ points in a day, cleared under 4): one alert that says what
     // woke it, so the cause is known the same day instead of from a flat battery.
     for (const b of h.drain || []) {
-      const key = 'drain|' + b.name, on = st.open[key] ? b.used >= 4 : b.used >= 6;
+      // Only when the battery isn't keeping up: its daily high falling (2+ points) or the level under
+      // half. A solar camera's night dip, back to its high by afternoon, is normal use.
+      const falling = b.peak != null && b.peakBefore != null && b.peak < b.peakBefore - 2, low = b.level <= 50;
+      const key = 'drain|' + b.name, on = (falling || low) && (st.open[key] ? b.used >= 4 : b.used >= 6);
+      const perDay = falling ? b.peakBefore - b.peak : 0, days = perDay && b.level > 20 ? Math.max(1, Math.round((b.level - 20) / perDay)) : null;
       const top = b.makerLinked >= 20 ? `Most of it is the camera app's own Linked Devices: ${b.makerLinked} recordings started by another camera. Turn that off in the camera app: open the camera that triggers it (often the doorbell) → Device Settings → Linked Devices.`
         : b.liveMin >= 10 ? `Live view kept it streaming ${b.liveMin} min.` : b.ownMin >= 30 ? `Recordings here kept it awake ${b.ownMin} min.` : 'Cold weather and short days on solar charging can also do this.';
       await problem(key, on, `🔋 ${b.name} battery draining fast: ${b.used}% in a day`,
-        `Now ${b.level}%. Woken by: camera app linked ${b.makerLinked}, its motion ${b.makerMotion}, recordings here ${b.own} (${b.ownMin} min), live view ${b.live} (${b.liveMin} min). ${top}`,
+        `Now ${b.level}%${days ? `, low (20%) in about ${days} day${days === 1 ? '' : 's'} at this rate` : ''}. Woken by: camera app linked ${b.makerLinked}, its motion ${b.makerMotion}, recordings here ${b.own} (${b.ownMin} min), live view ${b.live} (${b.liveMin} min). ${top}`,
         false, `🔋 ${b.name} battery use is back to normal`, `${b.used}% in the last day.`);
     }
     // A live picture of a battery camera left open with nobody watching (the page should always
@@ -222,8 +226,12 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
       await problem('unrec|' + m.name, t.length > 0, `🎥 ${m.name}: ${t.length} motion${t.length === 1 ? '' : 's'} not recorded here`,
         `At ${t.slice(0, 6).join(', ')} the camera reported motion but this computer made no recording of it. That is a fault here, not a camera setting; it is logged for a fix. The camera app's own copy is kept here.`,
         false, `🎥 ${m.name} recordings are complete again`, 'Every motion the camera reported in the last day was recorded here.');
-      const key = 'untold|' + m.name, pct = m.of ? Math.round((m.of - m.untold) / m.of * 100) : 100, on = m.untold > 0 && (m.of - m.untold) / m.of < 0.99;
-      const title = `🎥 ${m.name}: camera app reported only ${m.of - m.untold} of ${m.of} motions today`;
+      // Only motions with something in them (person, vehicle, animal in the camera app's own clip,
+      // labelled here) count: two battery cameras left out only empty 15 s blips (wind, light) and
+      // sent this daily for days while every person was reported and recorded.
+      const of = m.of - (m.empty || 0) - (m.pending || 0);
+      const key = 'untold|' + m.name, pct = of > 0 ? Math.round((of - m.untold) / of * 100) : 100, on = m.untold > 0 && (of - m.untold) / of < 0.99;
+      const title = `🎥 ${m.name}: camera app left out ${m.untold} motion${m.untold === 1 ? '' : 's'} with something in it today`;
       const body = `The camera recorded ${m.untold} motion${m.untold === 1 ? '' : 's'} it never told this computer about, so nothing could record them here (its own copies are still saved here). Fix in the camera app: ${m.name} → Motion Alerts on, and under Smart Alerts turn alerts on for Other Motion as well as People. To keep your phone quiet, turn off the camera app's notifications in the phone's own settings; this computer still hears them.`;
       await problem(key, on, title, body, false, `🎥 ${m.name} is reporting every motion again`, `The camera app reported ${pct}% of motion in the last day.`);
     }

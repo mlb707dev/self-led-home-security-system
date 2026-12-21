@@ -127,6 +127,8 @@ keep going, and long recordings get as much time as their size needs. Storage se
 refuse one file for a while with their own "internal error" (500); that clears by itself and is
 not alerted. The "Offsite backup is failing" alert only comes when the backup has really stopped:
 every upload failing for 30 minutes, several clips failing with nothing sent for 30 minutes, or
-one clip still refused after 6 hours. Then check the computer's internet connection and the
+one clip still refused after 6 hours. A clip whose copy is no longer needed (it was removed from
+the computer, or its permanent copy went up so its 30-day copy is not sent) leaves the retry list at
+once, so it can never hold the alert open. Then check the computer's internet connection and the
 bucket's access key. Every clip stays on the computer and the drive meanwhile; the clips
 being retried and their error are in `/health/detail` (`cloud.failing`) and the app's log.

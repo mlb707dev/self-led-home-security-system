@@ -267,7 +267,7 @@ function missedRecordings() {
     // the maker's live views are not events; our own recordings of any kind (linked ones too) cover one
     if (r.live || (!r.own && /on_demand/.test(r.kind || ''))) continue;
     if (!r.own && r.start + (r.dur || 0) > settled) continue;
-    const c = by[r.camera] = by[r.camera] || { name: r.camera, of: 0, missed: 0, untold: 0, unrecorded: [], own: [] };
+    const c = by[r.camera] = by[r.camera] || { name: r.camera, of: 0, missed: 0, untold: 0, empty: 0, pending: 0, unrecorded: [], own: [] };
     if (r.own) c.own.push(r); else c.of++;
   }
   for (const r of all) {
@@ -275,11 +275,14 @@ function missedRecordings() {
     if (!c || r.own || r.live || /on_demand/.test(r.kind || '') || r.start + (r.dur || 0) > settled) continue;
     if (!c.own.some(o => o.start < r.start + (r.dur || 0) + 5e3 && o.start + (o.dur || 0) > r.start - 5e3)) {
       c.missed++;
-      if (hubHeard(evs, r.camera, r)) c.unrecorded.push(r.start); else c.untold++;
+      if (hubHeard(evs, r.camera, r)) c.unrecorded.push(r.start);
+      else if (!r.labeled) c.pending++;   // not looked at yet: judged once its labels are in
+      else if (Object.keys(r.labels || {}).length) c.untold++;   // a person, vehicle or animal the camera never reported
+      else c.empty++;   // nothing in it (wind, light, rain): not a gap
     }
   }
   return Object.values(by).filter(c => { try { return camsettings.get(c.name).record !== false; } catch { return true; } })
-    .map(({ name, of, missed, untold, unrecorded }) => ({ name, of, missed, untold, unrecorded: unrecorded.sort((a, b) => a - b) }));
+    .map(({ name, of, missed, untold, empty, pending, unrecorded }) => ({ name, of, missed, untold, empty, pending, unrecorded: unrecorded.sort((a, b) => a - b) }));
 }
 
 // ---- scorecard: how much of the camera maker's motion this computer catches, and how fast ----
@@ -304,11 +307,15 @@ const dayOf = t => { const d = new Date(t); return `${d.getFullYear()}-${String(
 function perf(days) {
   const d0 = new Date(); d0.setHours(0, 0, 0, 0); const since = d0.getTime() - (days - 1) * 864e5;
   const clips = labeler ? Object.values(labeler.clips()).filter(r => r.start >= since && !r.live && !/on_demand/.test(r.kind || '')) : [];
-  const B = {}, cell = (cam, day) => { const c = (B[cam] = B[cam] || {}); return c[day] = c[day] || { ring: 0, caught: 0, untold: 0, behind: [], alert: [], live: [] }; };
+  const B = {}, cell = (cam, day) => { const c = (B[cam] = B[cam] || {}); return c[day] = c[day] || { ring: 0, caught: 0, untold: 0, empty: 0, behind: [], alert: [], live: [] }; };
   const own = clips.filter(r => r.own), maker = clips.filter(r => !r.own), evs = parse().events.filter(e => e.start > since - 60e3);
   for (const r of maker) {
-    const c = cell(r.camera, dayOf(r.start)); c.ring++;
+    const c = cell(r.camera, dayOf(r.start));
     const o = own.filter(x => x.camera === r.camera && x.start < r.start + (r.dur || 0) + 5e3 && x.start + (x.dur || 0) > r.start - 5e3).sort((a, b) => a.start - b.start)[0];
+    // A motion the camera never reported with nothing in it (wind, light, rain) is not a gap: counted
+    // apart (empty), outside the percentage. One with a person, vehicle or animal is a miss.
+    if (!o && !hubHeard(evs, r.camera, r) && r.labeled && !Object.keys(r.labels || {}).length) { c.empty++; continue; }
+    c.ring++;
     if (o) { c.caught++; const lag = (o.start - r.start) / 1e3; if (lag > -60 && lag < 300) c.behind.push(Math.max(0, lag)); }
     else if (!hubHeard(evs, r.camera, r)) c.untold++;   // the maker never told the hub (its alert settings)
   }
@@ -318,8 +325,8 @@ function perf(days) {
     if (best) cell(a.camera, dayOf(best.start)).alert.push(Math.max(0, (a.at - best.start) / 1e3));
   }
   for (const l of readJ(PERF_LIVE, [])) if (l.at >= since) cell(l.camera, dayOf(l.at)).live.push(l.ms / 1e3);
-  const sum = cells => { const all = k => cells.flatMap(c => c[k]); const ring = cells.reduce((n, c) => n + c.ring, 0), caught = cells.reduce((n, c) => n + c.caught, 0), untold = cells.reduce((n, c) => n + (c.untold || 0), 0);
-    return { ring, caught, untold, pct: ring ? Math.round(caught / ring * 100) : null, behind: median(all('behind')), alert: median(all('alert')), alert90: p90(all('alert')), live: median(all('live')), live90: p90(all('live')), lives: all('live').length, alerts: all('alert').length }; };
+  const sum = cells => { const all = k => cells.flatMap(c => c[k]); const ring = cells.reduce((n, c) => n + c.ring, 0), caught = cells.reduce((n, c) => n + c.caught, 0), untold = cells.reduce((n, c) => n + (c.untold || 0), 0), empty = cells.reduce((n, c) => n + (c.empty || 0), 0);
+    return { ring, caught, untold, empty, pct: ring ? Math.round(caught / ring * 100) : null, behind: median(all('behind')), alert: median(all('alert')), alert90: p90(all('alert')), live: median(all('live')), live90: p90(all('live')), lives: all('live').length, alerts: all('alert').length }; };
   const cams = Object.keys(B).filter(n => { try { return camsettings.get(n).record !== false; } catch { return true; } }).sort();
   const dayList = Array.from({ length: days }, (_, i) => dayOf(since + i * 864e5 + 36e5));
   const out = { days: dayList, cameras: cams.map(n => ({ name: n, total: sum(Object.values(B[n])), byDay: dayList.map(d => B[n][d] ? sum([B[n][d]]) : null) })),
@@ -1222,9 +1229,13 @@ function drain24() {
     const s = (L || []).filter(x => now - x[0] < 864e5 + 30 * 60e3).sort((a, b) => a[0] - b[0]);
     if (s.length < 12) continue;
     let used = 0; for (let i = 1; i < s.length; i++) if (s[i][1] < s[i - 1][1]) used += s[i - 1][1] - s[i][1];
+    // Daily highs: a solar camera dips at night and is back to its high by afternoon, which "used"
+    // alone counted as drain (100 -> 92 -> 100 alerted). Drain matters when the high is falling.
+    const hi = (a, b) => { const v = (L || []).filter(x => now - x[0] >= a && now - x[0] < b).map(x => x[1]); return v.length ? Math.max(...v) : null; };
+    const peak = hi(0, 864e5), peakBefore = hi(864e5, 2 * 864e5);
     const mine = clips.filter(r => r.camera === name), mins = a => Math.round(a.reduce((n, r) => n + (r.dur || 0), 0) / 60e3);
     const own = mine.filter(r => r.own && !r.liveView), lv = mine.filter(r => r.liveView);
-    out.push({ name, used, level: s[s.length - 1][1], makerLinked: mine.filter(r => !r.own && r.kind === 'on_demand_link').length,
+    out.push({ name, used, level: s[s.length - 1][1], peak, peakBefore, makerLinked: mine.filter(r => !r.own && r.kind === 'on_demand_link').length,
       makerMotion: mine.filter(r => !r.own && !/on_demand/.test(r.kind || '')).length, own: own.length, ownMin: mins(own), live: lv.length, liveMin: mins(lv) });
   }
   return out;
