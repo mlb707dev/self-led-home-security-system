@@ -88,7 +88,7 @@ const FIXES = [
   [/^memory$/, 'app.homecam.dashboard', 'the app was restarted'],          // growing memory: a leak
   [/^slow\|/, 'app.homecam.dashboard', 'the app was restarted'],           // picture checks stuck slow
   [/^cloud$/, 'app.homecam.dashboard', 'the app was restarted'],           // backup stopped (a restart cleared a stuck upload before)
-  [/^recfail\|/, 'app.scrypted.server', 'the camera hub was restarted'],   // streams from the hub failing
+  [/^recfail\|/, 'app.scrypted.server', 'the camera hub was restarted', 5],   // recordings ending with nothing, after every retry
   [/^live\|/, 'app.scrypted.server', 'the camera hub was restarted'],      // live views dropping or not starting
 ];
 async function autoRepair(h, now) {
@@ -96,7 +96,7 @@ async function autoRepair(h, now) {
   st.fixAt = st.fixAt || {}; st.fixed = st.fixed || {};
   for (const [key, since] of Object.entries(st.onSince || {})) {
     const f = FIXES.find(([re]) => re.test(key)); if (!f) continue;
-    if (now - since < 30 * 60e3 || recording || now - (st.fixAt[f[1]] || 0) < 6 * 36e5) continue;
+    if (now - since < (f[3] || 30) * 60e3 || recording || now - (st.fixAt[f[1]] || 0) < 6 * 36e5) continue;
     st.fixAt[f[1]] = now; st.fixed[key] = { at: now, what: f[2] };
     log(`auto-repair ${key}: ${f[2]}`); kick(f[1]);
     return;   // one fix a run: the next run sees its effect

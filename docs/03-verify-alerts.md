@@ -191,7 +191,7 @@ something starts, repeated once a day while it lasts; it clears quietly (System 
 - 👻 2 or more person alerts in a day where neither the recording here nor the camera app's own shows a person.
 - ⏱️ 3 or more nearly 10-minute recordings in two hours with nobody in them.
 - 🐢 Picture checks slower than 0.7 s in 3 or more recordings in an hour.
-- 🎞️ 3 or more recordings in an hour that dropped, came to nothing or could not start.
+- 🎞️ 3 or more recordings in an hour that ended with nothing recorded after every retry (a camera that sends no video is tried up to 5 times, and its linked cameras are woken meanwhile; a try that is recovered is not counted). The camera hub is restarted automatically after 5 minutes.
 - 🔋 A battery camera woken 6 or more times in two hours by linked recordings, with what woke it.
 - 🔐 5 or more wrong pairing or invite links in a day.
 - ☁️ The backup removing clips under a week old to stay under its ceiling.

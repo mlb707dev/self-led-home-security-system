@@ -110,7 +110,7 @@ async function begin(dev, kind, source, prev) {
   if (cur) { cur.until = Math.max(cur.until, Date.now() + afterSecs(name, kind === 'ding') * 1000); if (kind === 'ding') cur.kind = 'ding'; return; }
   if (!wants(name)) return;
   const rec = { id, name, kind, source: kind === 'linked' ? source : null, trigger: Date.now(), until: Date.now() + afterSecs(name, kind === 'ding') * 1000, motion: kind === 'motion', proc: null, firstData: 0 };
-  if (prev) { rec.motion = prev.motion; rec.lastPerson = prev.lastPerson; rec.anyPerson = prev.anyPerson; rec.continued = true; rec.tries = (prev.tries || 0) + (prev.firstData && Date.now() - prev.firstData > MAX - 15e3 ? 0 : 1); if (prev.batteryLinked) rec.batteryLinked = true; }
+  if (prev) { rec.motion = prev.motion; rec.lastPerson = prev.lastPerson; rec.anyPerson = prev.anyPerson; rec.continued = true; rec.tries = (prev.tries || 0) + (prev.firstData && Date.now() - prev.firstData > MAX - 15e3 ? 0 : 1); if (prev.batteryLinked) { rec.batteryLinked = true; rec.linkedAt = prev.linkedAt; rec.linkedWhy = prev.linkedWhy; } }
   active.set(id, rec);
   try {
     const c = await connectFn();
@@ -143,12 +143,16 @@ async function begin(dev, kind, source, prev) {
       const ranOut = rec.firstData && Date.now() - rec.firstData > MAX - 15e3;
       if (!rec.stopping && !rec.source && ranOut && rec.lastPerson && Date.now() - rec.lastPerson < 2 * 60e3) {
         setTimeout(() => { if (active.has(id)) return; begin(dev, 'motion', null, rec).catch(() => {}); }, 0);
-      } else if (!rec.stopping && !ranOut && (rec.tries || 0) < 3) {
+      } else if (!rec.stopping && !ranOut && (rec.tries || 0) < (rec.firstData ? 3 : 5)) {
         // The stream dropped before the recording was due to end (a battery camera on weak Wi-Fi
         // streamed 19 s and the recording came to nothing): open it again while it is still wanted.
         const wanted = rec.source ? [...active.values()].some(r => r.name === rec.source && !r.stopping) : (rec.motion || Date.now() < rec.until || Date.now() < rec.trigger + MIN_REC);
         recError(name, 'stream ended early');
         console.log(new Date().toISOString(), 'stream ended early', name, `after ${rec.firstData ? ((Date.now() - rec.firstData) / 1000).toFixed(0) + 's of video' : 'no video'}`, wanted ? `(retry ${(rec.tries || 0) + 1})` : '(no longer needed)', (err || '').trim().slice(-120));
+        // The camera sent no video at all: wake its linked battery cameras now, so the scene is
+        // covered from there while this one is tried again (a doorbell sent nothing on three tries
+        // and the first 44 s of the motion were in no recording here). Up to 5 tries for no video.
+        if (wanted && !rec.firstData && !rec.source && !rec.batteryLinked && rec.kind !== 'ding') { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = 'no video'; startLinked(rec.name, rec.kind, true); }
         if (wanted) setTimeout(() => { if (active.has(id)) return; begin(dev, rec.kind, rec.source, rec).catch(() => {}); }, 1000);
       }
     });

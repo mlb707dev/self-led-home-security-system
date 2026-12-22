@@ -61,9 +61,13 @@ function selfcheck(d) {
       `🐢 ${cam} picture checks are back to speed`, 'Normal speed in the last hour.');
 
     // 5. Recordings failing: 3+ in an hour that ended early, came to nothing or could not start.
-    const fails = (d.recErrors || []).filter(e => e.name === cam && now - e.t < HOUR);
+    // Only failures nothing recovered: a try the recorder retried successfully (a recording of this
+    // camera with video starting up to 2 min later, or one already running) is not a failure. Three
+    // empty tries before a fourth worked alerted "recordings are failing" while it was being fixed.
+    const recovered = e => clips.some(c => c.camera === cam && c.own && !c.liveView && (c.dur || 0) > 5e3 && c.start <= e.t + 2 * MIN && c.start + (c.dur || 0) >= e.t - 5 * MIN);
+    const fails = (d.recErrors || []).filter(e => e.name === cam && now - e.t < HOUR && !recovered(e));
     flag('recfail|' + cam, fails.length >= 3, `🎞️ ${cam} recordings are failing`,
-      `${fails.length} in the last hour: ${[...new Set(fails.map(e => e.what))].join(', ')}. Usually weak Wi-Fi at the camera; each is retried, and the camera hub is restarted automatically if it lasts 30 minutes.`,
+      `${fails.length} in the last hour that ended with no recording: ${[...new Set(fails.map(e => e.what))].join(', ')}. Each was retried up to 5 times and its linked cameras woken; the camera hub is restarted automatically after 5 minutes.`,
       `🎞️ ${cam} is recording normally again`, 'No failed recordings in the last hour.');
 
     // 6. Battery camera woken too often by its links: 6+ linked recordings in two hours.
