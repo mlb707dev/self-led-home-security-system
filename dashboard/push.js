@@ -130,7 +130,8 @@ function vapidHeader(endpoint, contact) {
 // The alert itself travels with the notification (`a`), so a tap opens it without asking the home
 // computer. Left out when it would come near the push services' 4 KB limit.
 const payload = msg => {
-  const base = { title: msg.title, body: msg.body, url: msg.url, tag: msg.tag }, full = JSON.stringify({ ...base, a: msg.a });
+  // msg.navigate (full address): the form newer iPhones open by themselves, with no worker code to lose the tap
+  const base = { ...(msg.navigate ? { web_push: 8030, notification: { title: msg.title, body: msg.body || '', navigate: msg.navigate } } : {}), title: msg.title, body: msg.body, url: msg.url, tag: msg.tag }, full = JSON.stringify({ ...base, a: msg.a });
   return Buffer.byteLength(full) < 3000 ? full : JSON.stringify(base);
 };
 const topicOf = tag => crypto.createHash('sha256').update(String(tag)).digest('base64url').slice(0, 32);
@@ -151,7 +152,7 @@ async function sendOne(sub, msg, contact, noTopic) {
 // Send to every device that wants this kind of message. Devices the push service says are gone are forgotten.
 async function send(kind, msg, contact, onlyEndpoint, camera) {
   const now = Date.now();
-  const list = readSubs().filter(s => onlyEndpoint ? s.endpoint === onlyEndpoint : wants(cleanPrefs(s.prefs), kind, camera, now));
+  const list = readSubs().filter(s => typeof onlyEndpoint === 'function' ? onlyEndpoint(s) : onlyEndpoint ? s.endpoint === onlyEndpoint : wants(cleanPrefs(s.prefs), kind, camera, now));
   const gone = [], errors = [], to = new Set();   // to: who it reached, so a tap the phone loses can still be opened
   await Promise.all(list.map(s => sendOne(s, msg, contact).then(r => { if (r === 'gone') gone.push(s.endpoint); else if (s.who) to.add(s.who); }).catch(e => errors.push(e.message))));
   if (gone.length) writeSecret(SUBS, readSubs().filter(s => !gone.includes(s.endpoint)));

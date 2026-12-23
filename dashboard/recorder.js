@@ -178,7 +178,7 @@ setInterval(() => {
       // Decoder errors (rec.dmg) are only logged, never a reason to wake: "3 or more" was true of nearly
       // every recording from a weak-Wi-Fi camera, woke the battery cameras for each passing car and
       // tripled the time a picture check took. Pick a level from the logged counts first.
-      const L = rec.looks, blind = rec.firstData && Date.now() - rec.firstData > 8e3 && (!L || L.n < 3 ? Date.now() - rec.firstData > 15e3 : L.ms / L.n > 700 || L.fail * 2 >= L.n);
+      const L = rec.looks, blind = rec.firstData && Date.now() - rec.firstData > 8e3 && (!L || L.n < 3 ? Date.now() - rec.firstData > 15e3 : (L.ms / L.n > 700 && active.size < 2) || L.fail * 2 >= L.n);   // slow with other cameras recording is this computer being busy: waking two more made it slower still (100 ms a picture alone, 600-2500 with three or four)
       const person = Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger, stopped = (rec.vehicleStay || 0) >= rec.trigger;
       if (person || stopped || (blind && hooks.onFrame)) { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = person ? '' : stopped ? 'vehicle stopped' : 'checks slow'; startLinked(rec.name, rec.kind, true); }
     }
@@ -232,13 +232,15 @@ function trackParked(tracks, boxes, now, frameNo) {
 function watchFrames(rec) {
   if (!hooks.onFrame) return;
   const f = rec.file.replace(/\.mp4$/, '-live.jpg');
-  let last = 0, busy = false;
+  let last = 0, busy = false, looked = 0;
   const t = setInterval(async () => {
     if (!active.has(rec.id) || (rec.firstData && Date.now() - rec.firstData > (FRAME_SECS + 2) * 1000)) return clearInterval(t);
     if (busy) return;
     let m = 0; try { m = fs.statSync(f).mtimeMs; } catch { return; }
     if (m === last) return;
-    last = m; busy = true;
+    // three or more cameras at once: linked ones are looked at every 3 s, leaving room for the one that saw the motion
+    if (rec.source && active.size >= 3 && Date.now() - looked < 2800) return;
+    looked = Date.now(); last = m; busy = true;
     try { const jpg = fs.readFileSync(f); if (jpg.length > 1000) await hooks.onFrame(rec.name, jpg, rec); } catch {}
     busy = false;
   }, 500);

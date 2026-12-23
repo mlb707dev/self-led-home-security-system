@@ -628,7 +628,7 @@ http.createServer(async (req, res) => {
     } catch (e) { console.log(new Date().toISOString(), 'selfcheck failed', String(e.message || e).slice(0, 120)); }
     let diskFreeGB = null; try { const s = fs.statfsSync(HOME); diskFreeGB = +(s.bavail * s.bsize / 1e9).toFixed(1); } catch {}
     const evs = merged().events;
-    return json(res, 200, { ok: true, contact: pushContact() || null, cameras, drain: drain24(), people: labeler ? scorecard.peopleMissed({ clips: labeler.clips(), ...peopleOpts() }, Date.now() - 864e5, Date.now() - 10 * 60e3).missed : [], streams: livestream && livestream.streams ? livestream.streams() : [], drive: archive.status(), cloud: cloud.status(),
+    return json(res, 200, { ok: true, contact: pushContact() || null, cameras, drain: drain24(), people: labeler ? scorecard.peopleMissed({ clips: labeler.clips(), ...peopleOpts() }, Date.now() - 864e5, Date.now() - 10 * 60e3).missed.map(m => ({ ...m, told: ALERTS.some(a => a.sent && a.camera === m.camera && (a.kind === 'person' || a.kind === 'doorbell') && (a.clip === m.clip || Math.abs(a.at - m.at) < 15 * 60e3)) })) : [], streams: livestream && livestream.streams ? livestream.streams() : [], drive: archive.status(), cloud: cloud.status(),
       self, recorder: recorder.status(), ringNeighbors: ringNeighbors.status(), missed: missedRecordings(), lastEvent: evs.length ? Math.max(...evs.map(e => e.start)) : null, diskFreeGB });
   }
   if (url.pathname === '/pair') {
@@ -962,6 +962,16 @@ http.createServer(async (req, res) => {
         if (url.pathname === '/api/push/status') return json(res, 200, push.find(String(ep || '')) || { prefs: null });
         if (url.pathname === '/api/push/prefs') { const p = push.update(String(ep || ''), j.prefs || {}); return p ? json(res, 200, { prefs: p }) : json(res, 404, { error: 'not subscribed' }); }
         if (url.pathname === '/api/push/unsubscribe') { push.remove(String(ep || '')); console.log(new Date().toISOString(), 'notifications off for', me.name); return json(res, 200, { ok: true }); }
+        // Test of alerts the phone opens by itself: the newest camera alert with a recording, sent again
+        // to the asking person's own phones only, so where the tap lands can be read in the tap log.
+        if (url.pathname === '/api/push/test' && j.native && admin) {
+          const a = ALERTS.find(x => x.clip && x.sent && ['person', 'doorbell', 'vehicle', 'animal'].includes(x.kind)), base = selfAddress();
+          if (!a || !/^https:/.test(base || '')) return json(res, 409, { error: 'no recent alert to test with' });
+          const u = `/#/alert/${a.id}/${a.kind}/${a.clipAt || a.at}/${encodeURIComponent(a.camera)}`, { url: _u, ...carry } = a;
+          const r = await push.send('test', { title: '✅ Test: ' + a.title, body: 'Tap me: this should open its recording', url: u, navigate: base + u, tag: 'test-native', a: carry }, pushContact(), s => s.who === me.name);
+          console.log(new Date().toISOString(), 'native test alert', r.sent, 'sent', r.errors[0] || '');
+          return json(res, r.sent ? 200 : 502, { sent: r.sent, id: a.id, camera: a.camera });
+        }
         if (url.pathname === '/api/push/test') { const r = await push.send('test', { title: '✅ Notifications work', body: 'This phone will get the alerts you chose. Tap to see your alert history.', url: '/#/alerts', tag: 'test' }, pushContact(), String(ep || '')); logAlert({ ...newAlert('test', { title: '✅ Test notification', body: 'Sent from Notifications settings' }).a, url: '/#/alerts', ...(r.sent ? { sent: r.sent } : { held: true }) }); return json(res, r.sent ? 200 : 502, r); }
       } catch (e) { return json(res, 400, { error: String(e.message || e).slice(0, 120) }); }
       json(res, 404, { error: 'not found' });

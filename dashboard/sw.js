@@ -15,6 +15,13 @@ self.addEventListener('push', e => {
     await c.put('/kept-alert/' + d.a.id, new Response(JSON.stringify(d.a)));
     const ks = await c.keys(); await Promise.all(ks.slice(0, Math.max(0, ks.length - 40)).map(k => c.delete(k)));
   }).catch(() => {}) : null;
+  // An alert the phone itself can show and open (web_push 8030): left to it when it understood it, since
+  // showing our own would bring back the tap that sometimes gets lost. Logged, to see which way it went.
+  if (d.web_push) {
+    const own = !!e.notification;
+    const said = fetch('/api/tapdiag', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ev: 'push-native', how: own ? 'phone' : 'worker', url: d.url }) }).catch(() => {});
+    if (own) { e.waitUntil(Promise.all([keep, tellOpen, said])); return; }
+  }
   e.waitUntil(Promise.all([keep, self.registration.showNotification(d.title || 'Home Security', {
     body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag,
     icon: '/icon-192.png', badge: '/icon-192.png', data: { url: d.url || '/' },

@@ -187,7 +187,10 @@ failing recordings or unreliable live view. It only does this while no camera is
 once every 6 hours per fix, and the alert then says what was done.
 
 The watchdog also watches how the app itself behaves (`self` in the health report): one alert when
-something starts, repeated once a day while it lasts; it clears quietly (System health shows when):
+something starts, repeated once a day while it lasts; it clears quietly (System health shows when).
+Busy moments it handles itself (📣 👻 🐢, a camera woken often, a long empty recording) are listed on System
+health and reach your phone only if they last over 3 hours. A person the recording here missed is alerted
+only if no alert for that visit had already reached your phone:
 
 - 📣 4 or more alerts from one camera in 30 minutes.
 - 👆 A tapped alert that took over 8 seconds, could not reach the home computer, or did not stay open.

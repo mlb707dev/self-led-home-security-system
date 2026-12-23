@@ -2339,9 +2339,13 @@ async function openById(id, known) {
   const gen = ++openGen, t0 = Date.now(); openingShow();
   let a = await keptAlert(id), found = !!a || !!known;
   if (a || known) a = { ...(known || {}), ...(a || {}) };
-  while (!found && gen === openGen && Date.now() - t0 < 45e3) {
+  // Time asleep doesn't count (a phone pocketed meanwhile wakes with minutes gone): at most 7 s a try.
+  let spent = 0;
+  while (!found && gen === openGen && spent < 45e3) {
+    const t1 = Date.now();
     try { const r = await fetch('/api/alerts?id=' + encodeURIComponent(id), { cache:'no-store', signal: AbortSignal.timeout(6000) }); if (r.ok) { a = ((await r.json()).alerts || [])[0] || null; found = true; break; } } catch {}
     await new Promise(r => setTimeout(r, 700));
+    spent += Math.min(7000, Date.now() - t1);
   }
   if (gen !== openGen) return;   // left for the dashboard, or a newer alert was tapped
   tapDiag(found ? 'lookup' : 'lookup-failed', { id, ms: Date.now() - t0 });
@@ -2477,7 +2481,7 @@ function guardAlert(a) {
   const g = alertGuard = { a, at: Date.now(), tries: 0 };
   const check = when => setTimeout(() => {
     if (alertGuard !== g) return;
-    const st = alertState(), showing = a.camera ? (st.route === a.camera || st.player) : true;
+    const st = alertState(), showing = a.camera && !document.getElementById('opening') ? (st.route === a.camera || st.player) : true;   // still opening (a cold start waits for the camera list) is not lost
     tapDiag('opened-' + when, { id: a.id, ok: showing, ...st });
     if (!showing && !st.hidden && lastTouch < g.at && g.tries < 2) { g.tries++; tapDiag('reopen', { id: a.id, try: g.tries }); showAlert(a, true); }
   }, when * 1000);

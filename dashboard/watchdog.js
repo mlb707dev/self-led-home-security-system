@@ -104,6 +104,12 @@ async function autoRepair(h, now) {
 }
 // A problem is reported when it starts, again once a day while open, and (urgent ones only) when it clears.
 // info / okInfo: details for the card the alert opens (since when, why, battery, last recording).
+// Busy moments the app deals with itself (slow checks, many wake-ups, many alerts, an alert with nobody
+// found) are kept on System health and reach a phone only if still going after 3 hours: on a day with
+// people about, 11 of them were sent in 3 hours, each about something already over.
+const QUIET = /^(slow|wakes|storm|empty|held)\|/, QUIET_MS = 3 * 36e5;
+// The camera app leaving motion out needs the owner once, not a new alert each time it recurs.
+const WEEKLY = /^untold\|/;
 async function problem(key, on, title, body, urgent, okTitle, okBody, info, okInfo) {
   on = !!on;   // an unset value is neither on nor off to outage() and stopped the whole run
   const camera = key.includes('|') ? key.split('|')[1] : null;
@@ -112,7 +118,10 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
   if (on && st.fixed && st.fixed[key]) body += ` Repaired automatically at ${at(st.fixed[key].at)} (${st.fixed[key].what}); still being watched.`;
   if (!on && st.fixed) delete st.fixed[key];
   const was = st.open[key], rec = outage(key, on, title, body);
-  if (on && !was) { if (await notify(title, body, urgent, camera, info)) st.open[key] = Date.now(); }
+  if (on && !was && QUIET.test(key) && Date.now() - st.onSince[key] < QUIET_MS) return;
+  st.told = st.told || {};
+  if (on && !was && WEEKLY.test(key) && Date.now() - (st.told[key] || 0) < 7 * 864e5) return;
+  if (on && !was) { if (await notify(title, body, urgent, camera, info)) { st.open[key] = Date.now(); if (WEEKLY.test(key)) st.told[key] = Date.now(); } }
   // Still not fixed a day later: say so again, once a day, with how long it has lasted (routine ones in
   // the daytime, through notify()). One alert at the start and then silence let a camera go 11 days
   // recorded here 7% of the time after a single notice.
@@ -231,6 +240,11 @@ async function problem(key, on, title, body, urgent, okTitle, okBody, info, okIn
     // camera or a camera linked to it: told at once, one alert per incident, any time of day.
     st.people = (st.people || []).filter(k => Number(k.split('|')[2]) > now - 2 * 864e5);
     const fresh = (h.people || []).filter(m => !st.people.includes(`${m.clip}|${m.missing}|${m.at}`));
+    // Only a person this phone never heard about is worth an alert: when that visit was already alerted
+    // (m.told), or only a linked camera missed it, it is logged. One visit once sent three alerts.
+    const quietOnes = fresh.filter(m => m.told || m.linked);
+    for (const m of quietOnes) { st.people.push(`${m.clip}|${m.missing}|${m.at}`); outage('people|' + m.camera, true, `Person at ${m.camera} not recorded here`, `${at(m.at)}: ${m.missing}${m.linked ? ' (linked)' : ''}`); outage('people|' + m.camera, false); }
+    fresh.splice(0, fresh.length, ...fresh.filter(m => !quietOnes.includes(m)));
     if (fresh.length) {
       const first = fresh[0], when = at(first.at);
       const names = [...new Set(fresh.map(m => m.linked ? `${m.missing} (linked)` : m.missing))].join(', ');
