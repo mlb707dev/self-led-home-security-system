@@ -28,6 +28,10 @@ const PERSON_HOLD = 30e3;          // a person seen this recently counts as moti
 // too: the maker's own recording has them awake for that long anyway. Linked recordings already
 // run as long as the camera that started them.
 const MIN_REC = (+process.env.HOMECAM_RECORD_MIN_S || 95) * 1000;
+// Wired cameras match the maker's own clip (about 126 s on a doorbell): at 95 s, people who walked up
+// in its last half minute were in no recording here (twice in two days). Battery cameras keep 95 s.
+const MIN_REC_WIRED = Math.max(MIN_REC, (+process.env.HOMECAM_RECORD_MIN_WIRED_S || 130) * 1000);
+const minRec = rec => rec.battery ? MIN_REC : MIN_REC_WIRED;
 const MIN_BYTES = 60e3;            // anything smaller never got real video
 const DOORBELL_AFTER = 30;         // seconds kept after a doorbell press, at least
 
@@ -109,7 +113,7 @@ async function begin(dev, kind, source, prev) {
   const cur = active.get(id);
   if (cur) { cur.until = Math.max(cur.until, Date.now() + afterSecs(name, kind === 'ding') * 1000); if (kind === 'ding') cur.kind = 'ding'; return; }
   if (!wants(name)) return;
-  const rec = { id, name, kind, source: kind === 'linked' ? source : null, trigger: Date.now(), until: Date.now() + afterSecs(name, kind === 'ding') * 1000, motion: kind === 'motion', proc: null, firstData: 0 };
+  const rec = { id, name, kind, source: kind === 'linked' ? source : null, trigger: Date.now(), until: Date.now() + afterSecs(name, kind === 'ding') * 1000, motion: kind === 'motion', proc: null, firstData: 0, battery: battery.has(dev.id), dmg: 0 };
   if (prev) { rec.motion = prev.motion; rec.lastPerson = prev.lastPerson; rec.anyPerson = prev.anyPerson; rec.continued = true; rec.tries = (prev.tries || 0) + (prev.firstData && Date.now() - prev.firstData > MAX - 15e3 ? 0 : 1); if (prev.batteryLinked) { rec.batteryLinked = true; rec.linkedAt = prev.linkedAt; rec.linkedWhy = prev.linkedWhy; } }
   active.set(id, rec);
   try {
@@ -134,7 +138,8 @@ async function begin(dev, kind, source, prev) {
     const proc = spawn(ffmpeg, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     clockFirstFrame(rec, proc);
     rec.proc = proc;
-    let err = ''; proc.stderr.on('data', d => { err = (err + d).slice(-300); });
+    // damaged pictures from the camera's link (the decoder reports them): counted, see 'blind' below
+    let err = ''; proc.stderr.on('data', d => { err = (err + d).slice(-300); const m = String(d).match(/error while decoding|concealing \d+/g); if (m) rec.dmg += m.length; });
     const watch = setInterval(() => { try { if (!rec.firstData && fs.statSync(rec.file).size > 0) rec.firstData = Date.now(); } catch {} }, 250);
     watchFrames(rec);
     proc.on('exit', () => { clearInterval(watch); fs.rmSync(rec.file.replace(/\.mp4$/, '-live.jpg'), { force: true }); rec.err = err;
@@ -146,7 +151,7 @@ async function begin(dev, kind, source, prev) {
       } else if (!rec.stopping && !ranOut && (rec.tries || 0) < (rec.firstData ? 3 : 5)) {
         // The stream dropped before the recording was due to end (a battery camera on weak Wi-Fi
         // streamed 19 s and the recording came to nothing): open it again while it is still wanted.
-        const wanted = rec.source ? [...active.values()].some(r => r.name === rec.source && !r.stopping) : (rec.motion || Date.now() < rec.until || Date.now() < rec.trigger + MIN_REC);
+        const wanted = rec.source ? [...active.values()].some(r => r.name === rec.source && !r.stopping) : (rec.motion || Date.now() < rec.until || Date.now() < rec.trigger + minRec(rec));
         recError(name, 'stream ended early');
         console.log(new Date().toISOString(), 'stream ended early', name, `after ${rec.firstData ? ((Date.now() - rec.firstData) / 1000).toFixed(0) + 's of video' : 'no video'}`, wanted ? `(retry ${(rec.tries || 0) + 1})` : '(no longer needed)', (err || '').trim().slice(-120));
         // The camera sent no video at all: wake its linked battery cameras now, so the scene is
@@ -170,9 +175,11 @@ setInterval(() => {
     if (!rec.source && !rec.batteryLinked && rec.kind !== 'ding') {
       // a person, or a vehicle that pulled up and stayed (trackParked): now wake linked battery cameras. Also when this camera's live check can't keep up
       // (over 0.7 s a picture) or keeps failing: then nothing here can say no one is there.
-      const L = rec.looks, blind = rec.firstData && Date.now() - rec.firstData > 8e3 && (!L || L.n < 3 ? Date.now() - rec.firstData > 15e3 : L.ms / L.n > 700 || L.fail * 2 >= L.n);
+      // Damaged pictures blind it too: a person at the door twice came through as smeared blocks
+      // that no check can read, and the linked cameras were never woken.
+      const L = rec.looks, damaged = rec.firstData && rec.dmg >= 3, blind = damaged || (rec.firstData && Date.now() - rec.firstData > 8e3 && (!L || L.n < 3 ? Date.now() - rec.firstData > 15e3 : L.ms / L.n > 700 || L.fail * 2 >= L.n));
       const person = Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger, stopped = (rec.vehicleStay || 0) >= rec.trigger;
-      if (person || stopped || (blind && hooks.onFrame)) { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = person ? '' : stopped ? 'vehicle stopped' : 'checks slow'; startLinked(rec.name, rec.kind, true); }
+      if (person || stopped || (blind && hooks.onFrame)) { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = person ? '' : stopped ? 'vehicle stopped' : damaged ? 'damaged picture' : 'checks slow'; startLinked(rec.name, rec.kind, true); }
     }
     if (rec.source && [...active.values()].some(r => r.name === rec.source && !r.stopping)) continue;   // linked: wait for the camera that saw it
     if (!rec.firstData && Date.now() - rec.trigger > 60e3) { rec.stopping = true; try { rec.proc.kill('SIGKILL'); } catch {} continue; }   // camera never woke
@@ -182,7 +189,7 @@ setInterval(() => {
     if (person && !plainCap) { rec.until = Math.max(rec.until, Date.now() + afterSecs(rec.name) * 1000); continue; }
     // the "after" time counts from real video too: the camera's wake-up doesn't eat into it
     const minEnd = rec.firstData ? Math.max(rec.firstData + afterSecs(rec.name, rec.kind === 'ding') * 1000,
-      !rec.source ? rec.trigger + MIN_REC : 0) : Infinity;
+      !rec.source ? rec.trigger + minRec(rec) : 0) : Infinity;
     if (plainCap || (!rec.motion && Date.now() > rec.until && Date.now() > minEnd)) { rec.stopping = true; try { rec.stopAt = Date.now(); rec.proc.stdin.write('q'); } catch {} setTimeout(() => { try { rec.proc.kill('SIGKILL'); } catch {} }, 10e3); }
   }
 }, 1000);

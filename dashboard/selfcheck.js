@@ -37,10 +37,14 @@ function selfcheck(d) {
     // 2. Person alerts with nobody in the recording: neither the recording here nor the camera
     // maker's own clip shows a person (checked once the recording has been looked at, 15 min on).
     const empty = alerts.filter(a => a.camera === cam && a.kind === 'person' && now - a.at < 24 * HOUR && now - a.at > 15 * MIN).filter(a => {
-      const near = clips.filter(c => c.camera === cam && !c.live && c.start <= a.at + 2 * MIN && c.start + (c.dur || 0) >= a.at - 10e3);
+      // a late alert (from the maker's clip, minutes on) refers to a clip that ended before it: look
+      // back 6 minutes. Any person the detector saw from 0.4 up counts: three "empty" alerts were real
+      // people the full check scored 0.42 or missed (crouched behind a car, far on the sidewalk).
+      const near = clips.filter(c => c.camera === cam && !c.live && c.start <= a.at + 2 * MIN && c.start + (c.dur || 0) >= a.at - 6 * MIN);
       const ours = near.filter(c => c.own && c.labeled);
       if (!ours.length) return false;   // nothing looked at yet: no verdict
-      return !near.some(c => labels(c).person);
+      const weak = c => (c.dets || []).some(f => (f || []).some(x => x[0] === 'p' && x[1] >= 0.4));
+      return !near.some(c => labels(c).person || weak(c));
     });
     flag('empty|' + cam, empty.length >= 2, `👻 ${empty.length} person alerts at ${cam} with nobody in the recording`,
       `At ${empty.slice(0, 6).map(a => time(a.at)).join(', ')}: neither the recording here nor the camera app's own shows a person. Something in view is fooling the detector; a "person" that never moves is learned and ignored after 3 minutes.`,

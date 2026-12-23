@@ -188,7 +188,7 @@ The watchdog also watches how the app itself behaves (`self` in the health repor
 something starts, repeated once a day while it lasts; it clears quietly (System health shows when):
 
 - 📣 4 or more alerts from one camera in 30 minutes.
-- 👻 2 or more person alerts in a day where neither the recording here nor the camera app's own shows a person.
+- 👻 2 or more person alerts in a day where neither the recording here nor the camera app's own shows a person (any detection of a person, even a weak one, counts as one).
 - ⏱️ 3 or more nearly 10-minute recordings in two hours with nobody in them.
 - 🐢 Picture checks slower than 0.7 s in 3 or more recordings in an hour.
 - 🎞️ 3 or more recordings in an hour that ended with nothing recorded after every retry (a camera that sends no video is tried up to 5 times, and its linked cameras are woken meanwhile; a try that is recovered is not counted). The camera hub is restarted automatically after 5 minutes.
