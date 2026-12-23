@@ -101,6 +101,12 @@ function selfcheck(d) {
       `📺 ${cam} live view is reliable again`, 'No dropped or slow live views in the last day.');
   }
 
+  // 11. Tapped alerts that did not open as they should (server.js tapTrouble() reads the tap log).
+  const tt = d.taps || [];
+  flag('taps', tt.length >= 1, `👆 ${tt.length === 1 ? 'A tapped alert' : tt.length + ' tapped alerts'} did not open properly`,
+    `${tt.slice(-5).map(x => `${time(x.at)} ${x.what}`).join(', ')}. The recordings themselves are safe in Activity.`,
+    '👆 Tapped alerts open properly again', 'None went wrong in the last day.');
+
   // 7. Security: repeated wrong pairing or invite links (5+ in a day).
   const pf = (d.pairFails || []).filter(t => now - t < 24 * HOUR);
   flag('pairing', pf.length >= 5, `🔐 ${pf.length} wrong pairing attempts today`,

@@ -9,7 +9,13 @@ self.addEventListener('push', e => {
   // Also tell an open app: on iPhone, tapping the banner while the app is on screen does nothing,
   // so the page shows its own alert bar that opens the event.
   const tellOpen = self.clients.matchAll({ type: 'window' }).then(list => { for (const c of list) c.postMessage({ pushed: { title: d.title || 'Home Security', body: d.body || '', url: d.url || '/', at: Date.now() } }); }).catch(() => {});
-  e.waitUntil(Promise.all([self.registration.showNotification(d.title || 'Home Security', {
+  // Keep the alert on the phone (newest 40), so a tap opens it at once even while the phone is still
+  // reconnecting: looking it up on the home computer took up to 16 s and showed the dashboard.
+  const keep = d.a && d.a.id ? caches.open('hc-alerts').then(async c => {
+    await c.put('/kept-alert/' + d.a.id, new Response(JSON.stringify(d.a)));
+    const ks = await c.keys(); await Promise.all(ks.slice(0, Math.max(0, ks.length - 40)).map(k => c.delete(k)));
+  }).catch(() => {}) : null;
+  e.waitUntil(Promise.all([keep, self.registration.showNotification(d.title || 'Home Security', {
     body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag,
     icon: '/icon-192.png', badge: '/icon-192.png', data: { url: d.url || '/' },
   }), tellOpen]));

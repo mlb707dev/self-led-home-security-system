@@ -79,8 +79,10 @@ Every camera alert names its camera in the title ("🔔 Doorbell at Porch", "�
 Linked cameras (Camera settings → also record) each get their own card in Recent activity at the same time; the linked one says which camera's motion started it. Searches and filters show a match's linked recordings with it.
 
 This works whether the app was closed or already open in the background. While a tapped alert is being looked up, the
-screen says "Opening alert…" instead of showing the dashboard. Opening the app from its
-icon always lands on the dashboard. If you have an alert from the past 12 hours (camera or
+screen says "Opening alert…" until it is open; if your phone is slow to reconnect it says so, and offers
+**Try again** if it can't reach the home computer. It never drops you on the dashboard by itself. Opening the app
+from its icon lands on the dashboard, unless an alert reached this phone within the last minute: iPhone
+sometimes loses which notification was tapped, so that alert opens. If you have an alert from the past 12 hours (camera or
 neighborhood) that you have not opened yet, a small bar at the top says so: tap **View** to open it, or × to dismiss. It is offered
 once per alert on each phone, and opening an alert (from a tap or from Alert history) marks it opened.
 Once an alert has opened, the app checks a few seconds later that it is still showing it, and opens it again if something took it away before you touched the screen.
@@ -188,6 +190,7 @@ The watchdog also watches how the app itself behaves (`self` in the health repor
 something starts, repeated once a day while it lasts; it clears quietly (System health shows when):
 
 - 📣 4 or more alerts from one camera in 30 minutes.
+- 👆 A tapped alert that took over 8 seconds, could not reach the home computer, or did not stay open.
 - 👻 2 or more person alerts in a day where neither the recording here nor the camera app's own shows a person (any detection of a person, even a weak one, counts as one).
 - ⏱️ 3 or more nearly 10-minute recordings in two hours with nobody in them.
 - 🐢 Picture checks slower than 0.7 s in 3 or more recordings in an hour.

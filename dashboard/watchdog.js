@@ -105,6 +105,7 @@ async function autoRepair(h, now) {
 // A problem is reported when it starts, again once a day while open, and (urgent ones only) when it clears.
 // info / okInfo: details for the card the alert opens (since when, why, battery, last recording).
 async function problem(key, on, title, body, urgent, okTitle, okBody, info, okInfo) {
+  on = !!on;   // an unset value is neither on nor off to outage() and stopped the whole run
   const camera = key.includes('|') ? key.split('|')[1] : null;
   // since when it has been on (even while a routine alert waits for daytime), for autoRepair()
   st.onSince = st.onSince || {}; if (on) st.onSince[key] = st.onSince[key] || Date.now(); else delete st.onSince[key];

@@ -186,6 +186,21 @@ function tapLog(me, ev, j) {
     fs.writeFileSync(TAP_LOG, lines.join('\n') + '\n', { mode: 0o600 });
   } catch {}
 }
+// Tapped alerts that went wrong in the last day, for the self-checks: the app found no trace of the
+// tap, took over 8 s to know what to open, or lost the alert's screen twice.
+function tapTrouble() {
+  let L = []; try { L = fs.readFileSync(TAP_LOG, 'utf8').split('\n'); } catch {}
+  const out = [];
+  for (const l of L) {
+    const m = /^(\S+Z) .*? (lookup|reopen|lookup-failed) (\{.*\})$/.exec(l); if (!m) continue;
+    const at = Date.parse(m[1]); if (!(Date.now() - at < 864e5)) continue;
+    let j = {}; try { j = JSON.parse(m[3]); } catch {}
+    if (m[2] === 'lookup' && +j.ms > 8000) out.push({ at, what: `took ${Math.round(j.ms / 1000)} s` });
+    else if (m[2] === 'lookup-failed') out.push({ at, what: 'could not reach the home computer' });
+    else if (m[2] === 'reopen' && +j.try >= 2) out.push({ at, what: 'did not stay open' });
+  }
+  return out;
+}
 function body(req, max, cb) {
   let b = '';
   req.on('data', c => { b += c; if (b.length > max) req.destroy(); });
@@ -608,7 +623,7 @@ http.createServer(async (req, res) => {
         if (!optBy.has(c.camera)) { let o = null; try { o = stillspots.wrap(c.camera, camsettings.options(camsettings.get(c.camera))); } catch {} optBy.set(c.camera, o); }
         const o = optBy.get(c.camera); return (o && labeler.relabel(c, o)) || c.labels || {};
       };
-      self = selfcheck({ now: Date.now(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
+      self = selfcheck({ now: Date.now(), taps: tapTrouble(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
         labelsOf, battery: cameras.filter(c => c.battery != null).map(c => c.name), recErrors: recorder.status().errors || [], pairFails, live: readJ(PERF_LIVE, []).filter(x => Date.now() - x.at < 864e5), streamIssues: readJ(STREAM_ISSUES, []).filter(x => Date.now() - x.at < 864e5), cloud: cloud && cloud.status ? cloud.status() : null, rssMB: Math.round(process.memoryUsage().rss / 1e6) });
     } catch (e) { console.log(new Date().toISOString(), 'selfcheck failed', String(e.message || e).slice(0, 120)); }
     let diskFreeGB = null; try { const s = fs.statfsSync(HOME); diskFreeGB = +(s.bavail * s.bsize / 1e9).toFixed(1); } catch {}
@@ -839,7 +854,7 @@ http.createServer(async (req, res) => {
     // Any alert that reached this phone (camera or neighborhood), except test alerts.
     const a = who && ALERTS.find(x => !x.held && x.kind !== 'test' && !/^(✅ )?test/i.test(x.title || '') && (x.to || []).includes(who) && !(x.opened && x.opened[who])
       && now - x.at < 12 * 3600e3 && x.at > lastOpened);
-    return json(res, 200, { alert: a ? { id: a.id, at: a.at, title: a.title } : null });
+    return json(res, 200, { alert: a || null, age: a ? now - a.at : null });
   }
   if (url.pathname === '/api/alerts') {
     const { events } = merged(), one = url.searchParams.get('id');
@@ -1176,11 +1191,12 @@ function settleAlert(a, sent, to) {
 }
 function newAlert(kind, msg, camera, extra) {
   const a = { id: crypto.randomBytes(5).toString('hex'), at: Date.now(), kind, title: msg.title, body: msg.body, camera: camera || null,
-    clip: (extra && extra.clip) || null, link: (extra && extra.link) || null, url: msg.url || '/', info: (extra && extra.info) || undefined };
+    clip: (extra && extra.clip) || null, clipAt: (extra && extra.clipAt) || undefined, link: (extra && extra.link) || null, url: msg.url || '/', info: (extra && extra.info) || undefined };
   // A camera alert's link also carries what the page needs to open it at once (kind, time, camera),
   // so a tap goes straight to the camera instead of waiting on a lookup here first.
-  const fast = a.camera && ['doorbell', 'person', 'vehicle', 'animal', 'motion'].includes(kind) ? `/${kind}/${a.at}/${encodeURIComponent(a.camera)}` : '';
-  return { a, msg: { ...msg, url: '/#/alert/' + a.id + fast } };
+  const fast = a.camera && ['doorbell', 'person', 'vehicle', 'animal', 'motion'].includes(kind) ? `/${kind}/${a.clipAt || a.at}/${encodeURIComponent(a.camera)}` : '';   // a late alert names its recording's time: with the alert's own, "8 min ago" opened live
+  const { url, ...carry } = a;
+  return { a, msg: { ...msg, url: '/#/alert/' + a.id + fast, a: carry } };
 }
 // The clip an alert was about: its own, or this camera's clip nearest the alert time.
 function alertClip(a, events) {
@@ -1325,7 +1341,7 @@ setInterval(() => {
       if (!NAMES[k] || !seenOnce(k + '|' + e.camera + '|' + e.start)) continue;
       if (Date.now() - (FAST.get(k + '|' + e.camera) || 0) < 10 * 60e3) continue;   // already alerted from the live picture
       const mins = Math.round((Date.now() - e.start) / 60e3);
-      notify(k, { title: `${NAMES[k][0]} ${NAMES[k][1]} at ${e.camera}`, body: mins >= 1 ? `${mins} min ago · tap to see the clip` : 'Just now · tap to see the clip', url: camUrl(e.camera), tag: k }, k + '|' + e.camera, 2 * 60e3, e.camera, { clip: e.clip });
+      notify(k, { title: `${NAMES[k][0]} ${NAMES[k][1]} at ${e.camera}`, body: mins >= 1 ? `${mins} min ago · tap to see the clip` : 'Just now · tap to see the clip', url: camUrl(e.camera), tag: k }, k + '|' + e.camera, 2 * 60e3, e.camera, { clip: e.clip, clipAt: e.start });
     }
   }
 }, 15000);

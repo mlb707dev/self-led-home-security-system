@@ -2315,9 +2315,40 @@ let openingTimer = 0;
 function openingShow() {
   inAlertHide();
   let el = document.getElementById('opening');
-  if (!el) { el = document.createElement('div'); el.id = 'opening'; el.className = 'opening'; el.innerHTML = '<div class="spin"></div><div>Opening alert…</div>'; el.onclick = openingHide; document.body.appendChild(el); }
-  clearTimeout(openingTimer); openingTimer = setTimeout(openingHide, 10e3);
+  if (!el) { el = document.createElement('div'); el.id = 'opening'; el.className = 'opening'; document.body.appendChild(el); }
+  el.innerHTML = '<div class="spin"></div><div>Opening alert…</div>';
+  // It stays until the alert is open. Dropping it after 10 s showed the dashboard whenever the phone
+  // was slow to reconnect; now it says so, and only a button leaves it.
+  clearTimeout(openingTimer); openingTimer = setTimeout(() => openingSay('Still connecting to your home computer…'), 8e3);
 }
+function openingSay(text, retry) {
+  const el = document.getElementById('opening'); if (!el) return;
+  clearTimeout(openingTimer);
+  el.innerHTML = `${retry ? '' : '<div class="spin"></div>'}<div>${esc(text)}</div>${retry ? '<button class="big-btn" data-again style="max-width:260px">Try again</button>' : ''}<button class="chip" data-leave>Go to dashboard</button>`;
+  el.querySelector('[data-leave]').onclick = () => { openGen++; openingHide(); };
+  if (retry) el.querySelector('[data-again]').onclick = retry;
+}
+// The alert the worker kept on this phone when the notification arrived (see sw.js).
+async function keptAlert(id) {
+  try { const r = await (await caches.open('hc-alerts')).match('/kept-alert/' + id); return r ? await r.json() : null; } catch { return null; }
+}
+// Opens an alert by its id: from this phone if it is kept here, else from the home computer, asking
+// again for 45 s while the phone reconnects. `known`: what the link itself said (kind, time, camera).
+let openGen = 0;
+async function openById(id, known) {
+  const gen = ++openGen, t0 = Date.now(); openingShow();
+  let a = await keptAlert(id), found = !!a || !!known;
+  if (a || known) a = { ...(known || {}), ...(a || {}) };
+  while (!found && gen === openGen && Date.now() - t0 < 45e3) {
+    try { const r = await fetch('/api/alerts?id=' + encodeURIComponent(id), { cache:'no-store', signal: AbortSignal.timeout(6000) }); if (r.ok) { a = ((await r.json()).alerts || [])[0] || null; found = true; break; } } catch {}
+    await new Promise(r => setTimeout(r, 700));
+  }
+  if (gen !== openGen) return;   // left for the dashboard, or a newer alert was tapped
+  tapDiag(found ? 'lookup' : 'lookup-failed', { id, ms: Date.now() - t0 });
+  if (!found) return openingSay('Your phone could not reach your home computer.', () => openById(id));
+  try { await showAlert(a); } finally { if (gen === openGen) openingHide(); }
+}
+const loadSoon = ms => Promise.race([load(), new Promise(r => setTimeout(r, ms))]);   // never waits on a stalled connection
 function openingHide() { clearTimeout(openingTimer); const el = document.getElementById('opening'); if (el) el.remove(); }
 const alertKey = u => { const m = /#\/alert\/([a-f0-9]{6,20})/.exec(u || ''); return m ? m[1] : u; };
 function openFromAlert(u) {
@@ -2338,13 +2369,16 @@ async function takePendingAlert(why) {
   } catch {}
   if (!got) try { const j = await (await fetch('/api/tapped', { cache:'no-store' })).json(); if (j && j.url) { got = j.url; how = 'server'; } } catch {}
   else fetch('/api/tapped', { cache:'no-store' }).catch(() => {});   // clear the copy there too
-  // Neither arrived: the app was opened from its icon, so it stays on the dashboard. (Every real tap
-  // in the tap log came with the worker's note or the home computer's copy; guessing "the newest
-  // unseen alert" opened recordings when the owner only opened the app.) This person's newest alert
-  // they have not opened, under 12 h, is offered as a bar instead, once per alert on this phone.
+  // Neither arrived. iPhone sometimes starts the app for a tapped notification and runs no tap code:
+  // 9 such starts in 4 days came 7-25 s after an alert reached the phone. So within a minute of an
+  // unopened alert, that alert opens. Any later the app was probably opened from its icon (the next
+  // nearest start was over 5 min after): it stays on the dashboard (opening older alerts by itself
+  // annoyed the owner) and the newest unopened alert under 12 h is offered as a bar, once.
   if (!got && (why === 'late' || why === 'start') && Date.now() - alertOpenedAt > 20e3) try {
     const j = await (await fetch('/api/alerts/unseen', { cache:'no-store' })).json(), a = j && j.alert;
-    if (a && localStorage.getItem('hcUnseenOffered') !== a.id) {
+    if (a && j.age < 60e3 && localStorage.getItem('hcUnseenOffered') !== a.id) {
+      localStorage.setItem('hcUnseenOffered', a.id); got = '/#/alert/' + a.id; how = 'justnow';
+    } else if (a && localStorage.getItem('hcUnseenOffered') !== a.id) {
       localStorage.setItem('hcUnseenOffered', a.id); how = 'offered';
       inAppAlert({ url: '/#/alert/' + a.id, title: a.title || 'Alert', body: 'Not opened yet · ' + new Date(a.at).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }) });
     }
@@ -2370,10 +2404,10 @@ function focusEvent() {
   const f = S.focus; if (!f) return null;
   const all = (S.events && S.events.events) || [];
   if (f.clip) { const x = all.find(e => e.clip === f.clip); if (x) return x; }
-  let best = null, gap = Infinity;
+  let best = null, gap = Infinity; const at = f.clipAt || f.at;   // a late alert knows when its recording started
   for (const e of (S.events && S.events.events) || []) {
-    if (e.camera !== f.camera || !e.clip || e.start > f.at + 120e3 || e.start < f.at - 6 * 60e3) continue;
-    const g = Math.abs(e.start - f.at); if (g < gap) { gap = g; best = e; }
+    if (e.camera !== f.camera || !e.clip || e.start > at + 120e3 || e.start < at - 6 * 60e3) continue;
+    const g = Math.abs(e.start - at); if (g < gap) { gap = g; best = e; }
   }
   return best;
 }
@@ -2461,10 +2495,10 @@ async function showAlert(a, again) {
   // made (or, under 2 minutes after the alert, before it is listed); the recording then opens by
   // itself once ready. An older alert with no recording found opens the camera page without live.
   if (a.camera && ALERT_ICON[a.kind] && a.kind !== 'around' && a.kind !== 'test' && a.kind !== 'system') {
-    S.focus = { camera: a.camera, at: a.at, title: a.title || '', kind: a.kind, clip: a.clip || null, auto: true };
-    if (!(S.devices || []).length || !S.events) await load();
+    S.focus = { camera: a.camera, at: a.at, title: a.title || '', kind: a.kind, clip: a.clip || null, clipAt: a.clipAt || 0, auto: true };
+    if (!(S.devices || []).length || !S.events) await loadSoon(12e3);
     const e = focusEvent(), making = e && !(e.end && e.end > e.start);
-    if (making || (!e && Date.now() - a.at < 120e3)) { S.liveVia = 'alert'; return openLive(a.camera); }
+    if (making || (!e && !a.clip && Date.now() - (a.clipAt || a.at) < 120e3)) { S.liveVia = 'alert'; return openLive(a.camera); }
     if (!e) { S.focus.noLive = true; S.view = null; S.edit = false; window.scrollTo(0, 0); if (route() === a.camera) render(); else go(a.camera); return; }
     S.focus.play = true;   // the recording is ready: no live view underneath it
     S.view = null; S.edit = false; window.scrollTo(0, 0);
@@ -2473,7 +2507,7 @@ async function showAlert(a, again) {
   }
   if (a.camera && a.kind === 'system') {   // camera down, back up, battery: what happened, on its page
     S.focus = { camera: a.camera, at: a.at, title: a.title || '', body: a.body || '', kind: 'system', info: a.info || {}, noLive: true };   // never wakes the camera (a battery alert went live on the draining camera)
-    if (!(S.devices || []).length) await load();
+    if (!(S.devices || []).length) await loadSoon(5e3);
     S.view = null; S.edit = false; window.scrollTo(0, 0);
     if (route() === a.camera) render(); else go(a.camera);
     return;
@@ -2526,11 +2560,9 @@ function hashView() {
   else if (m[2]) {
     let camera = ''; try { camera = decodeURIComponent(m[4]); } catch {}
     const names = { doorbell:'Doorbell', person:'Person', vehicle:'Vehicle', animal:'Animal', motion:'Motion' };
-    if (!camera) { openingShow(); loadAlerts(m[1]).then(l => showAlert(l[0])).finally(openingHide); return true; }
-    openingShow(); tapDiag('lookup', { id: m[1], ms: 0 });
-    showAlert({ id: m[1], kind: m[2], at: +m[3], camera, title: `${ALERT_ICON[m[2]]} ${names[m[2]]} at ${camera}` }).finally(openingHide);
+    openById(m[1], camera ? { id: m[1], kind: m[2], at: +m[3], camera, title: `${ALERT_ICON[m[2]]} ${names[m[2]]} at ${camera}` } : null);
   }
-  else { openingShow(); const t0 = Date.now(); loadAlerts(m[1]).then(l => { tapDiag('lookup', { id: m[1], ms: Date.now() - t0 }); return showAlert(l[0]); }).finally(openingHide); }
+  else openById(m[1]);
   return true;
 }
 $('home').onclick = goHome; $('home').onkeydown = e => { if (e.key === 'Enter') goHome(); };

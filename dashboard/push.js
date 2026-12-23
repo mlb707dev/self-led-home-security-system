@@ -127,6 +127,12 @@ function vapidHeader(endpoint, contact) {
 // Topic (a newer alert replaces an undelivered older one with the same topic): always 32
 // URL-safe base64 characters, made from the tag. Apple refused some shorter, odd-length topics
 // (BadWebPushTopic) and the alert was lost, so a refused topic is also retried without one.
+// The alert itself travels with the notification (`a`), so a tap opens it without asking the home
+// computer. Left out when it would come near the push services' 4 KB limit.
+const payload = msg => {
+  const base = { title: msg.title, body: msg.body, url: msg.url, tag: msg.tag }, full = JSON.stringify({ ...base, a: msg.a });
+  return Buffer.byteLength(full) < 3000 ? full : JSON.stringify(base);
+};
 const topicOf = tag => crypto.createHash('sha256').update(String(tag)).digest('base64url').slice(0, 32);
 async function sendOne(sub, msg, contact, noTopic) {
   const r = await fetch(sub.endpoint, {
@@ -134,7 +140,7 @@ async function sendOne(sub, msg, contact, noTopic) {
     headers: { 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: String(msg.ttl || 3600),
       urgency: msg.urgency || 'high', ...(msg.tag && !noTopic ? { topic: topicOf(msg.tag) } : {}),
       authorization: vapidHeader(sub.endpoint, contact) },
-    body: encrypt(sub, JSON.stringify({ title: msg.title, body: msg.body, url: msg.url, tag: msg.tag })),
+    body: encrypt(sub, payload(msg)),
   });
   if (r.status === 400 && !noTopic && msg.tag) { const t = await r.text().catch(() => ''); if (/Topic/i.test(t)) return sendOne(sub, msg, contact, true); throw new Error('push service 400 ' + t.slice(0, 120)); }
   if (r.status === 404 || r.status === 410) return 'gone';

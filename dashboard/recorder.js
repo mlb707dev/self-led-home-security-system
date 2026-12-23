@@ -138,7 +138,7 @@ async function begin(dev, kind, source, prev) {
     const proc = spawn(ffmpeg, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     clockFirstFrame(rec, proc);
     rec.proc = proc;
-    // damaged pictures from the camera's link (the decoder reports them): counted, see 'blind' below
+    // damaged pictures from the camera's link (the decoder reports them): counted for the log
     let err = ''; proc.stderr.on('data', d => { err = (err + d).slice(-300); const m = String(d).match(/error while decoding|concealing \d+/g); if (m) rec.dmg += m.length; });
     const watch = setInterval(() => { try { if (!rec.firstData && fs.statSync(rec.file).size > 0) rec.firstData = Date.now(); } catch {} }, 250);
     watchFrames(rec);
@@ -175,11 +175,12 @@ setInterval(() => {
     if (!rec.source && !rec.batteryLinked && rec.kind !== 'ding') {
       // a person, or a vehicle that pulled up and stayed (trackParked): now wake linked battery cameras. Also when this camera's live check can't keep up
       // (over 0.7 s a picture) or keeps failing: then nothing here can say no one is there.
-      // Damaged pictures blind it too: a person at the door twice came through as smeared blocks
-      // that no check can read, and the linked cameras were never woken.
-      const L = rec.looks, damaged = rec.firstData && rec.dmg >= 3, blind = damaged || (rec.firstData && Date.now() - rec.firstData > 8e3 && (!L || L.n < 3 ? Date.now() - rec.firstData > 15e3 : L.ms / L.n > 700 || L.fail * 2 >= L.n));
+      // Decoder errors (rec.dmg) are only logged, never a reason to wake: "3 or more" was true of nearly
+      // every recording from a weak-Wi-Fi camera, woke the battery cameras for each passing car and
+      // tripled the time a picture check took. Pick a level from the logged counts first.
+      const L = rec.looks, blind = rec.firstData && Date.now() - rec.firstData > 8e3 && (!L || L.n < 3 ? Date.now() - rec.firstData > 15e3 : L.ms / L.n > 700 || L.fail * 2 >= L.n);
       const person = Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger, stopped = (rec.vehicleStay || 0) >= rec.trigger;
-      if (person || stopped || (blind && hooks.onFrame)) { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = person ? '' : stopped ? 'vehicle stopped' : damaged ? 'damaged picture' : 'checks slow'; startLinked(rec.name, rec.kind, true); }
+      if (person || stopped || (blind && hooks.onFrame)) { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = person ? '' : stopped ? 'vehicle stopped' : 'checks slow'; startLinked(rec.name, rec.kind, true); }
     }
     if (rec.source && [...active.values()].some(r => r.name === rec.source && !r.stopping)) continue;   // linked: wait for the camera that saw it
     if (!rec.firstData && Date.now() - rec.trigger > 60e3) { rec.stopping = true; try { rec.proc.kill('SIGKILL'); } catch {} continue; }   // camera never woke
@@ -273,7 +274,7 @@ async function finish(rec) {
   const end = rec.stopAt || Date.now();
   if (!rec.firstFrame && (rec.clockReadings || []).length) rec.firstFrame = middle(rec.clockReadings);   // a short recording
   const start = rec.firstFrame ? Math.min(rec.firstData || Infinity, Math.max(rec.trigger - (rec.pre ? rec.pre + 10e3 : 5e3), rec.firstFrame)) : (rec.firstData || rec.trigger);
-  const lk = rec.looks ? `checked ${rec.looks.n} pictures (${Math.round(rec.looks.ms / Math.max(1, rec.looks.n))} ms each${rec.looks.fail ? ', ' + rec.looks.fail + ' failed' : ''}), person ${rec.looks.best ? rec.looks.best.toFixed(2) : 'none'}${rec.linkedAt ? `, linked at +${((rec.linkedAt - rec.trigger) / 1000).toFixed(0)}s${rec.linkedWhy ? ' (' + rec.linkedWhy + ')' : ''}` : ''}` : '';
+  const lk = rec.looks ? `checked ${rec.looks.n} pictures (${Math.round(rec.looks.ms / Math.max(1, rec.looks.n))} ms each${rec.looks.fail ? ', ' + rec.looks.fail + ' failed' : ''}), person ${rec.looks.best ? rec.looks.best.toFixed(2) : 'none'}${rec.linkedAt ? `, linked at +${((rec.linkedAt - rec.trigger) / 1000).toFixed(0)}s${rec.linkedWhy ? ' (' + rec.linkedWhy + ')' : ''}` : ''}${rec.dmg ? `, ${rec.dmg} decoder errors` : ''}` : '';
   console.log(new Date().toISOString(), 'recorded', rec.name, rec.kind, `video from +${((start - rec.trigger) / 1000).toFixed(1)}s`, rec.source ? 'linked' : lk);
   const clipId = String(start) + String(Math.floor(Math.random() * 900) + 100);   // numeric, like the maker's clip ids
   const thumb = rec.file.replace(/\.mp4$/, '.jpg');

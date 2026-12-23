@@ -43,6 +43,10 @@ function FAKE_WEEKS() {
 const scen = {};   // scenario -> server side setup
 // The link a notification carries: plain, or (fast=1) with kind, time and camera as the home computer now sends.
 const linkFor = (id, fast) => { const a = ALERTS.find(x => x.id === id); return '/#/alert/' + id + (fast && a && a.camera ? `/${a.kind}/${a.at}/${encodeURIComponent(a.camera)}` : ''); };
+let slowUntil = 0, unseenId = null;
+scen.slow = () => { slowUntil = Date.now() + 14e3; };                     // the home computer does not answer /api/alerts for 14 s
+scen.dead = () => { slowUntil = Date.now() + 10 * 60e3; };                // ... nor for 10 min: must say so, never show the dashboard
+scen.justnow = () => { unseenId = 'e5e0e5e0e5'; ALERTS.find(a => a.id === unseenId).at = Date.now() - 15e3; };   // iPhone lost the tap 15 s after the alert: must open
 scen.serverTap = () => { tapped = { url: '/#/alert/a1f0a1f0a1', at: Date.now() }; };
 const json = (res, code, o) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };
 // Watches the page: every hash change, view and open player, reported every 300 ms for 12 s.
@@ -55,7 +59,7 @@ const PROBE = `<script>(function(){
   addEventListener('unhandledrejection', e => rec('reject', String(e.reason && e.reason.message || e.reason)));
   const rs = history.replaceState.bind(history); history.replaceState = (a, b, u) => { rec('replace', String(u)); return rs(a, b, u); };
   const txt = sel => { const e = document.querySelector(sel); return e ? e.textContent.trim().slice(0, 80) : null; };
-  const done = () => fetch('/result', { method: 'POST', body: JSON.stringify({ sc, log, end: { hash: location.hash, camPage: txt('.camhead h3'), player: txt('#vtitle'), card: txt('#alertcard'), section: txt('h2.sec'), liveBtn: txt('#golive'), bar: txt('#inalert.show'), live: typeof S !== 'undefined' ? !!S.liveOn : null } }) });
+  const done = () => fetch('/result', { method: 'POST', body: JSON.stringify({ sc, log, end: { hash: location.hash, camPage: txt('.camhead h3'), player: txt('#vtitle'), card: txt('#alertcard'), section: txt('h2.sec'), liveBtn: txt('#golive'), bar: txt('#inalert.show'), cover: txt('#opening'), live: typeof S !== 'undefined' ? !!S.liveOn : null } }) });
   setTimeout(done, +(q.get('wait') || 12000));
 })();</script>`;
 http.createServer((req, res) => {
@@ -67,7 +71,7 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(h);
   }
   // The worker's note, as a tap leaves it, then the app starts.
-  if (p === '/setnote') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(`<script>caches.open('hc-open').then(c => c.put('/pending-open', new Response(JSON.stringify({ url: location.origin + ${JSON.stringify(linkFor(u.searchParams.get('id') || 'a1f0a1f0a1', u.searchParams.get('fast')))}, at: Date.now() })))).then(() => location.replace('/?scenario=note'));</script>`); }
+  if (p === '/setnote') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(`<script>caches.open('hc-open').then(c => c.put('/pending-open', new Response(JSON.stringify({ url: location.origin + ${JSON.stringify(linkFor(u.searchParams.get('id') || 'a1f0a1f0a1', u.searchParams.get('fast')))}, at: Date.now() })))).then(() => location.replace('/?scenario=' + (new URLSearchParams(location.search).get('then') || 'note') + '&wait=' + (new URLSearchParams(location.search).get('wait') || 12000)));</script>`); }
   if (p === '/sw.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(ROOT, 'sw.js'))); }
   if (p.startsWith('/icon') || p === '/apple-touch-icon.png') { const f = path.join(ROOT, 'icons', path.basename(p)); if (fs.existsSync(f)) { res.writeHead(200); return res.end(fs.readFileSync(f)); } }
   // HARNESS_EVENTS=<file>: a saved /api/events answer, to see a real list exactly as a phone draws it
@@ -76,13 +80,14 @@ http.createServer((req, res) => {
   if (p === '/api/devices') return json(res, 200, { linked: true, v: 'test', devices: DEVICES });
   if (p === '/api/me') return json(res, 200, { name: 'Tester', role: 'admin' });
   if (p === '/api/prefs') return json(res, 200, { columns: 2, hidden: [], order: [], showActivity: true });
+  if (p === '/api/alerts' && Date.now() < slowUntil) return;   // never answered, like a phone still reconnecting
   if (p === '/api/alerts') { const id = u.searchParams.get('id'); return json(res, 200, { now: Date.now(), alerts: id ? ALERTS.filter(a => a.id === id) : ALERTS }); }
-  if (p === '/api/alerts/unseen') { const a = ALERTS.find(x => !opened[x.id]); return json(res, 200, { alert: u.searchParams.get('none') ? null : a || null }); }
+  if (p === '/api/alerts/unseen') { const a = unseenId ? ALERTS.find(x => x.id === unseenId) : ALERTS.find(x => !opened[x.id]); return json(res, 200, { alert: a || null, age: a ? Date.now() - a.at : null }); }
   if (p === '/api/alerts/opened') { let b = ''; req.on('data', c => b += c); return req.on('end', () => { try { opened[JSON.parse(b).id] = 1; } catch {} json(res, 200, { ok: true }); }); }
   if (p === '/api/tapped') { if (req.method === 'POST') return json(res, 200, { ok: true }); const t = tapped; tapped = null; return json(res, 200, t || {}); }
   if (p === '/result') { let b = ''; req.on('data', c => b += c); return req.on('end', () => { try { results.push(JSON.parse(b)); } catch {} json(res, 200, { ok: true }); }); }
   if (p === '/results') return json(res, 200, results);
-  if (p === '/reset') { results = []; opened = {}; tapped = null; return json(res, 200, { ok: true }); }
+  if (p === '/reset') { results = []; opened = {}; tapped = null; slowUntil = 0; unseenId = null; return json(res, 200, { ok: true }); }
   if (p === '/api/around') return json(res, 200, { items: [], feeds: [], located: true, links: [] });
   // System health with the real weekly scorecard over made-up numbers (two weeks of Porch/Garden)
   if (p === '/api/outages') return json(res, 200, { now: Date.now(), outages: [{ title: '🌐 Internet is down at home', start: now - 30 * 36e5, end: now - 29.5 * 36e5, key: 'net' }] });
