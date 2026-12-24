@@ -36,6 +36,9 @@ function isStill(camera, b, now = Date.now()) {
   return (spots[camera] || []).some(s => now - s.at < KEEP && iou(s.b, b) > 0.75);
 }
 
+// The camera's still spots in force now, as boxes (what labels depend on; see server.js labelRules()).
+function active(camera, now = Date.now()) { load(); return (spots[camera] || []).filter(s => now - s.at < KEEP).map(s => s.b); }
+
 // Fed each live picture's person boxes during a recording (rec keeps the per-recording tracks).
 // A box seen again and again (gaps up to 20 s) within 0.8 overlap of where it was first seen, for
 // STILL_MS, becomes a still spot; while it stays there, the spot is kept fresh.
@@ -60,4 +63,4 @@ function wrap(camera, opt) {
 }
 
 const list = () => spots;
-module.exports = { watch, isStill, wrap, list };
+module.exports = { watch, isStill, active, wrap, list };

@@ -186,6 +186,14 @@ function tapLog(me, ev, j) {
     fs.writeFileSync(TAP_LOG, lines.join('\n') + '\n', { mode: 0o600 });
   } catch {}
 }
+// The app busy with one thing answers nobody: a check due every second that comes over 2 s late is a
+// freeze (logged, and reported by the self-checks). They went unnoticed for weeks while alerts opened
+// slowly and picture checks lagged.
+let freezes = [], beat = Date.now();
+setInterval(() => {
+  const now = Date.now(), late = now - beat - 1000; beat = now;
+  if (late > 2000 && late < 60e3) { freezes = freezes.filter(f => now - f.at < 864e5).concat({ at: now, ms: late }).slice(-500); console.log(new Date(now).toISOString(), `app froze ${(late / 1000).toFixed(1)}s`); }
+}, 1000);
 // Tapped alerts that went wrong in the last day, for the self-checks: the app found no trace of the
 // tap, took over 8 s to know what to open, or lost the alert's screen twice.
 function tapTrouble() {
@@ -389,12 +397,25 @@ function mergedNow() {
   const { events, cameras } = parse();
   const clips = labeler ? Object.entries(labeler.clips()) : [];
   const used = new Set();
+  // Recordings by camera and 90 s slot, so an event is compared only with those near its time. Comparing
+  // every event with every recording (5,000 x 5,700) froze the whole app for 6 s, several times a minute,
+  // and got slower with each recording kept. n keeps the stored order: the earliest listed still wins.
+  const SLOT = 90e3, slots = new Map(), lives = new Map();
+  clips.forEach(([id, r], n) => {
+    if (r.live) { if (!lives.has(r.camera)) lives.set(r.camera, []); lives.get(r.camera).push([id, r]); return; }
+    const k = r.camera + '|' + Math.floor(r.start / SLOT); if (!slots.has(k)) slots.set(k, []); slots.get(k).push([id, r, n]);
+  });
+  const nearest = (camera, t, ok) => {
+    const s = Math.floor(t / SLOT); let best = null;
+    for (let i = s - 1; i <= s + 1; i++) for (const x of slots.get(camera + '|' + i) || []) if (Math.abs(x[1].start - t) < 90e3 && (!best || x[2] < best[2]) && ok(x)) best = x;
+    return best;
+  };
   const out = events.map(e => {
     // the camera's own clip first; otherwise a live-view recording that was running at that moment
     // (the maker's copy is preferred while its plan still records; this computer's copy otherwise)
-    const near = own => clips.find(([id, r]) => !r.live && !r.liveView && !!r.own === own && !used.has(id) && r.camera === e.camera && Math.abs(r.start - e.start) < 90e3);
+    const near = own => nearest(e.camera, e.start, ([id, r]) => !r.liveView && !!r.own === own && !used.has(id));
     const hit = near(false) || near(true)
-      || clips.find(([, r]) => r.live && r.camera === e.camera && e.start >= r.start - 5e3 && e.start <= r.start + r.dur + 5e3);
+      || (lives.get(e.camera) || []).find(([, r]) => e.start >= r.start - 5e3 && e.start <= r.start + r.dur + 5e3);
     if (!hit) return e;
     used.add(hit[0]);
     const [id, r] = hit;
@@ -404,7 +425,7 @@ function mergedNow() {
   for (const [id, r] of clips) {
     if (used.has(id) || r.live) continue;
     // our recording of a moment the maker also saved: show it once
-    if (r.own && !r.liveView && clips.some(([, o]) => !o.own && !o.live && o.camera === r.camera && Math.abs(o.start - r.start) < 90e3)) continue;
+    if (r.own && !r.liveView && nearest(r.camera, r.start, ([, o]) => !o.own)) continue;
     out.push({ camera: r.camera, type: r.liveView ? 'live' : r.kind === 'ding' ? 'doorbell' : r.kind === 'on_demand_link' ? 'linked' : 'motion',
       start: r.start, end: r.start + r.dur, labels: r.labels, clip: id, thumb: !!r.thumb, src: 'clip' });
   }
@@ -426,15 +447,29 @@ function linkMap() {
 
 // Each camera's zones, sensitivity and "show" choices, applied every time so changes reach
 // past events too (for clips whose detection positions were saved).
+// A recording's labels under its camera's settings are worked out once and kept until its detections,
+// those settings or the camera's still spots change: redoing every recording's on every pass took
+// seconds, during which the app answered nobody.
+const labelMemo = new WeakMap();   // clip record -> { dets, key, v }
+function labelRules(camera) {
+  const cs = camsettings.get(camera), now = Date.now();
+  return { cs, opt: stillspots.wrap(camera, camsettings.options(cs)), key: JSON.stringify([cs.sensitivity, cs.zones, stillspots.active(camera, now)]) };
+}
+function relabelKept(r, o) {
+  if (!r || !Array.isArray(r.dets)) return null;
+  const m = labelMemo.get(r);
+  if (m && m.dets === r.dets && m.n === r.dets.length && m.key === o.key) return m.v;
+  const v = labeler.relabel(r, o.opt); labelMemo.set(r, { dets: r.dets, n: r.dets.length, key: o.key, v }); return v;
+}
 function applySettings(events) {
   const store = labeler ? labeler.clips() : {};
   const opts = new Map();
   const now = Date.now();
   return events.filter(e => {
     let o = opts.get(e.camera);
-    if (!o) { const cs = camsettings.get(e.camera); o = { cs, opt: stillspots.wrap(e.camera, camsettings.options(cs)) }; opts.set(e.camera, o); }
+    if (!o) { o = labelRules(e.camera); opts.set(e.camera, o); }
     const r = e.clip && store[e.clip];
-    const again = r ? labeler.relabel(r, o.opt) : null;
+    const again = r ? relabelKept(r, o) : null;
     let labels = again || e.labels || {};
     labels = Object.fromEntries(Object.entries(labels).filter(([k]) => o.cs.show[k] !== false));
     e.labels = labels;
@@ -620,10 +655,10 @@ http.createServer(async (req, res) => {
     // slow checks, failing recordings, battery cameras woken too often, pairing attempts, memory
     let self = []; try {
       const optBy = new Map(), labelsOf = c => {
-        if (!optBy.has(c.camera)) { let o = null; try { o = stillspots.wrap(c.camera, camsettings.options(camsettings.get(c.camera))); } catch {} optBy.set(c.camera, o); }
-        const o = optBy.get(c.camera); return (o && labeler.relabel(c, o)) || c.labels || {};
+        if (!optBy.has(c.camera)) { let o = null; try { o = labelRules(c.camera); } catch {} optBy.set(c.camera, o); }
+        const o = optBy.get(c.camera); return (o && relabelKept(c, o)) || c.labels || {};
       };
-      self = selfcheck({ now: Date.now(), taps: tapTrouble(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
+      self = selfcheck({ now: Date.now(), freezes, taps: tapTrouble(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
         labelsOf, battery: cameras.filter(c => c.battery != null).map(c => c.name), recErrors: recorder.status().errors || [], pairFails, live: readJ(PERF_LIVE, []).filter(x => Date.now() - x.at < 864e5), streamIssues: readJ(STREAM_ISSUES, []).filter(x => Date.now() - x.at < 864e5), cloud: cloud && cloud.status ? cloud.status() : null, rssMB: Math.round(process.memoryUsage().rss / 1e6) });
     } catch (e) { console.log(new Date().toISOString(), 'selfcheck failed', String(e.message || e).slice(0, 120)); }
     let diskFreeGB = null; try { const s = fs.statfsSync(HOME); diskFreeGB = +(s.bavail * s.bsize / 1e9).toFixed(1); } catch {}

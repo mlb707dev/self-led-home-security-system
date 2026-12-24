@@ -194,6 +194,7 @@ only if no alert for that visit had already reached your phone:
 
 - 📣 4 or more alerts from one camera in 30 minutes.
 - 👆 A tapped alert that took over 8 seconds, could not reach the home computer, or did not stay open.
+- 🥶 The app freezing for over 2 seconds, 5 or more times in an hour.
 - 👻 2 or more person alerts in a day where neither the recording here nor the camera app's own shows a person (any detection of a person, even a weak one, counts as one).
 - ⏱️ 3 or more nearly 10-minute recordings in two hours with nobody in them.
 - 🐢 Picture checks slower than 0.7 s in 3 or more recordings in an hour.

@@ -77,7 +77,10 @@ async function healthy() {
   for (let i = 0; i < 20 && !up; i++) { await wait(1500); up = await ping(); }
   if (!up) return false;
   await wait(15e3);                       // still up after it has connected to the camera service?
-  return ping();
+  // A busy moment (one slow answer) is not a crash: a good update was once rolled back for a single 3 s
+  // miss. Two answers in a row, within about a minute, are proof enough.
+  for (let i = 0, ok = 0; i < 12; i++) { ok = await ping() ? ok + 1 : 0; if (ok >= 2) return true; await wait(2000); }
+  return false;
 }
 
 // True when no camera is recording right now (asked of the dashboard itself). Unknown counts as

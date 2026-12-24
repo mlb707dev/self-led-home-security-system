@@ -107,6 +107,12 @@ function selfcheck(d) {
     `${tt.slice(-5).map(x => `${time(x.at)} ${x.what}`).join(', ')}. The recordings themselves are safe in Activity.`,
     '👆 Tapped alerts open properly again', 'None went wrong in the last day.');
 
+  // 12. The app freezing (server.js counts them): 5+ of over 2 s in an hour slows alerts, taps and checks.
+  const fz = (d.freezes || []).filter(f => now - f.at < HOUR);
+  flag('freeze', fz.length >= 5, `🥶 The app froze ${fz.length} times in the last hour`,
+    `Longest ${fz.length ? Math.round(Math.max(...fz.map(f => f.ms)) / 1000) : 0} s. While frozen it answers nobody: alerts open slowly and picture checks lag. It is logged for a fix.`,
+    '🥶 The app has stopped freezing', 'Fewer than 5 in the last hour.');
+
   // 7. Security: repeated wrong pairing or invite links (5+ in a day).
   const pf = (d.pairFails || []).filter(t => now - t < 24 * HOUR);
   flag('pairing', pf.length >= 5, `🔐 ${pf.length} wrong pairing attempts today`,
