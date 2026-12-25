@@ -515,13 +515,23 @@ function parse() {
 // own log and remembered in cameras.json so the list survives log rotation.
 const SCRYPTED_LOG = process.env.HOMECAM_SCRYPTED_LOG || path.join(HOME, 'homecam', 'scrypted.log');
 const KNOWN_FILE = path.join(HOME, 'homecam', 'cameras.json');
+// Only what the hub added since the last look (its newest 2 MB at most): the log is never trimmed, and
+// reading all 84 MB each time the app opened froze it for 3 s, usually with someone at the door.
+let hubLogAt = 0;
+function hubLogNews() {
+  const size = fs.statSync(SCRYPTED_LOG).size; if (size < hubLogAt) hubLogAt = 0;
+  const from = Math.max(hubLogAt, size - 2e6), b = Buffer.alloc(size - from); if (!b.length) return '';
+  const fd = fs.openSync(SCRYPTED_LOG, 'r'); try { fs.readSync(fd, b, 0, b.length, from); } finally { fs.closeSync(fd); }
+  const end = b.lastIndexOf(10) + 1; hubLogAt = from + end;   // an unfinished last line is read next time
+  return b.toString('utf8', 0, end);
+}
 function knownNames(extra) {
   let known = [];
   try { known = JSON.parse(fs.readFileSync(KNOWN_FILE, 'utf8')); } catch {}
   const set = new Set(known);
   try {
     const re = /Rebroadcast Plugin auto enabling mixin for (.+)$/gm;
-    const text = fs.readFileSync(SCRYPTED_LOG, 'utf8');
+    const text = hubLogNews();
     for (let m; (m = re.exec(text));) set.add(m[1].trim());
   } catch {}
   for (const n of extra || []) set.add(n);
