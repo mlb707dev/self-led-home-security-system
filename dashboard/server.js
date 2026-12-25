@@ -658,8 +658,8 @@ http.createServer(async (req, res) => {
         if (!optBy.has(c.camera)) { let o = null; try { o = labelRules(c.camera); } catch {} optBy.set(c.camera, o); }
         const o = optBy.get(c.camera); return (o && relabelKept(c, o)) || c.labels || {};
       };
-      self = selfcheck({ now: Date.now(), freezes, taps: tapTrouble(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
-        labelsOf, battery: cameras.filter(c => c.battery != null).map(c => c.name), recErrors: recorder.status().errors || [], pairFails, live: readJ(PERF_LIVE, []).filter(x => Date.now() - x.at < 864e5), streamIssues: readJ(STREAM_ISSUES, []).filter(x => Date.now() - x.at < 864e5), cloud: cloud && cloud.status ? cloud.status() : null, rssMB: Math.round(process.memoryUsage().rss / 1e6) });
+      self = selfcheck({ now: Date.now(), links: labeler ? scorecard.linksMissed({ clips: labeler.clips(), ...peopleOpts(), person: c => !!labelsOf(c).person, parked: recorder.parkedIn }, Date.now() - 864e5, Date.now() - 15 * 60e3) : {}, freezes, taps: tapTrouble(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
+        labelsOf, battery: cameras.filter(c => c.battery != null).map(c => c.name), levels: Object.fromEntries(cameras.map(c => [c.name, c.battery])), recErrors: recorder.status().errors || [], pairFails, live: readJ(PERF_LIVE, []).filter(x => Date.now() - x.at < 864e5), streamIssues: readJ(STREAM_ISSUES, []).filter(x => Date.now() - x.at < 864e5), cloud: cloud && cloud.status ? cloud.status() : null, rssMB: Math.round(process.memoryUsage().rss / 1e6) });
     } catch (e) { console.log(new Date().toISOString(), 'selfcheck failed', String(e.message || e).slice(0, 120)); }
     let diskFreeGB = null; try { const s = fs.statfsSync(HOME); diskFreeGB = +(s.bavail * s.bsize / 1e9).toFixed(1); } catch {}
     const evs = merged().events;
@@ -1340,6 +1340,7 @@ async function fastLook(name, jpg, rec) {
   rec.hits = rec.hits || {};
   for (const kind of ['person', 'animal']) {
     if (cs.show[kind] === false || (rec.alerted || {})[kind]) continue;
+    if (rec.source && linkQuiet(name, kind)) continue;
     let best = Math.max(0, ...dets.filter(d => d.c === kind && d.s >= opt.min && opt.keep(d)).map(d => d.s)), early = false;
     // First 15 s after the motion: the stream here starts 0-7 s late (no prebuffer on cameras that
     // stop detecting while streaming) and its first pictures are poor, so a person already at the
@@ -1363,6 +1364,14 @@ async function fastLook(name, jpg, rec) {
     notify(kind, { title: `${NAMES[kind][0]} ${NAMES[kind][1]} at ${name}`, body: 'Now · tap to watch live', url: camUrl(name), tag: kind + '-' + name }, kind + '|' + name, 2 * 60e3, name);
   }
 }
+// A linked recording shows in the history without an alert of its own (owner's choice), except for a person
+// when no camera that starts this one alerted about a person in the last 10 min: that may be someone else,
+// and nothing else would say so (its own motion events stay silent while its stream is open).
+function linkQuiet(camera, kind) {
+  if (kind !== 'person') return true;
+  const by = Object.entries(camsettings.all()).filter(([, c]) => (c.also || []).includes(camera)).map(([n]) => n);
+  return ALERTS.some(a => (a.kind === 'person' || a.kind === 'doorbell') && by.includes(a.camera) && Date.now() - a.at < 10 * 60e3);
+}
 const seenOnce = k => { if (NOTE.seen.has(k)) return false; NOTE.seen.add(k); if (NOTE.seen.size > 3000) NOTE.seen = new Set([...NOTE.seen].slice(-1500)); return true; };
 const camUrl = c => '/#/cam/' + encodeURIComponent(c);
 // fast: doorbell presses and plain motion, straight from the alert log
@@ -1384,6 +1393,7 @@ setInterval(() => {
     if (e.start < NOTE.started - 60e3 || Date.now() - e.start > 20 * 60e3 || e.type === 'live') continue;   // someone was watching: no alert from a live view
     for (const k of Object.keys(e.labels || {})) {
       if (!NAMES[k] || !seenOnce(k + '|' + e.camera + '|' + e.start)) continue;
+      if (e.type === 'linked' && linkQuiet(e.camera, k)) continue;
       if (Date.now() - (FAST.get(k + '|' + e.camera) || 0) < 10 * 60e3) continue;   // already alerted from the live picture
       const mins = Math.round((Date.now() - e.start) / 60e3);
       notify(k, { title: `${NAMES[k][0]} ${NAMES[k][1]} at ${e.camera}`, body: mins >= 1 ? `${mins} min ago · tap to see the clip` : 'Just now · tap to see the clip', url: camUrl(e.camera), tag: k }, k + '|' + e.camera, 2 * 60e3, e.camera, { clip: e.clip, clipAt: e.start });

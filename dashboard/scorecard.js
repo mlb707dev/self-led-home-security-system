@@ -54,6 +54,26 @@ function peopleMissed(d, a, b) {
   return { seen, missed: out };
 }
 
+// Linked cameras against what really happened: every visit this computer recorded whose video (its own
+// or the maker's) shows a person, or a vehicle that pulled up and stayed, must also have a recording on
+// each linked camera, and so must every linked camera the recorder asked to record (r.asked). Judged from the finished videos, so it finds what the live check overlooked.
+// d: { clips, also(name), recordOff(name), person(clip), parked(clip) } -> { camera: { of, missed: [{ at, missing: [], why }] } }
+function linksMissed(d, a, b) {
+  const all = Object.values(d.clips || {}).filter(r => r && !r.live && !r.liveView && r.start > a - 20 * 60e3 && r.start < b + 20 * 60e3), out = {};
+  const off = n => !!(d.recordOff && d.recordOff(n)), end = r => r.start + (r.dur || 0);
+  const own = all.filter(r => r.own), maker = all.filter(r => !r.own && !/on_demand/.test(r.kind || ''));
+  for (const r of own) {
+    if (r.kind === 'on_demand_link' || r.start < a || r.start >= b) continue;
+    const also = ((d.also && d.also(r.camera)) || []).filter(n => n !== r.camera && !off(n)); if (!also.length) continue;
+    const seen = [r, ...maker.filter(m => m.camera === r.camera && m.start < end(r) && end(m) > r.start)];
+    const why = seen.some(c => d.person(c)) ? 'person' : seen.some(c => d.parked(c)) ? 'vehicle stopped' : null, told = r.asked || []; if (!why && !told.length) continue;
+    const c = out[r.camera] = out[r.camera] || { of: 0, missed: [] }; c.of++;
+    const missing = also.filter(n => (why || told.includes(n)) && !own.some(o => o.camera === n && o.start < end(r) + 30e3 && end(o) > r.start - 10e3));
+    if (missing.length) c.missed.push({ at: r.start, missing, why: why || 'motion' });
+  }
+  return out;
+}
+
 function week(d, a, b) {
   const clips = Object.values(d.clips || {}).filter(r => r && r.start >= a - 10 * 60e3 && r.start < b + 10 * 60e3 && !r.live && !r.liveView && !/on_demand/.test(r.kind || ''));
   const recorded = n => !(d.recordOff && d.recordOff(n));
@@ -164,4 +184,4 @@ function summary(card) {
   return { title, body: head.length ? head.join('. ') + more + '.' : steady };
 }
 
-module.exports = { build, summary, week, covered, peopleMissed };
+module.exports = { build, summary, week, covered, peopleMissed, linksMissed };

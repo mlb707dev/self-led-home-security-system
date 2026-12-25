@@ -98,22 +98,31 @@ function afterSecs(name, doorbell) {
 // on a busy wired camera (cars passing) ran them down: one battery camera was woken about 100
 // times a week while seeing motion of its own 5 times.
 const battery = new Set();   // ids of battery cameras (filled in attach())
+// Linked cameras record on every motion at the first camera, passing cars included (the owner's rule).
+// Battery ones: only while at LINK_FLOOR % or more (below it, only for a person, a vehicle that stops or
+// the doorbell, so the camera isn't run flat), and SHORT_LINK long unless one of those turns up.
+const LINK_FLOOR = +(process.env.HOMECAM_LINK_MIN_BATTERY || 30), SHORT_LINK = (+process.env.HOMECAM_LINK_SHORT_S || 45) * 1000;
+function charged(id) { try { return attachedTo.systemManager.getSystemState()[id].batteryLevel.value >= LINK_FLOOR; } catch { return false; } }
+const plainOnly = src => src && !src.batteryLinked && src.kind !== 'ding';
+// Starts them and returns the names asked to record.
 function startLinked(name, kind, onlyBattery) {
+  const asked = [];
   let also = []; try { also = camsettings.get(name).also || []; } catch {}
   for (const n of also) {
     const d = byName.get(n); if (!d || n === name) continue;
     const bat = battery.has(d.id);
-    if (onlyBattery ? bat : (!bat || kind === 'ding')) begin(d, 'linked', name);
+    if (onlyBattery ? bat : (!bat || kind === 'ding' || charged(d.id))) { if (wants(n)) asked.push(n); begin(d, 'linked', name); }
   }
+  return asked;
 }
 
 async function begin(dev, kind, source, prev) {
   const id = dev.id, name = dev.name;
-  if (kind !== 'linked') startLinked(name, kind);
+  const asked = kind !== 'linked' ? startLinked(name, kind) : [];
   const cur = active.get(id);
-  if (cur) { cur.until = Math.max(cur.until, Date.now() + afterSecs(name, kind === 'ding') * 1000); if (kind === 'ding') cur.kind = 'ding'; return; }
+  if (cur) { if (asked.length) cur.asked = [...new Set([...(cur.asked || []), ...asked])]; cur.until = Math.max(cur.until, Date.now() + afterSecs(name, kind === 'ding') * 1000); if (kind === 'ding') cur.kind = 'ding'; return; }
   if (!wants(name)) return;
-  const rec = { id, name, kind, source: kind === 'linked' ? source : null, trigger: Date.now(), until: Date.now() + afterSecs(name, kind === 'ding') * 1000, motion: kind === 'motion', proc: null, firstData: 0, battery: battery.has(dev.id), dmg: 0 };
+  const rec = { id, name, kind, source: kind === 'linked' ? source : null, trigger: Date.now(), until: Date.now() + afterSecs(name, kind === 'ding') * 1000, asked, motion: kind === 'motion', proc: null, firstData: 0, battery: battery.has(dev.id), dmg: 0 };
   if (prev) { rec.motion = prev.motion; rec.lastPerson = prev.lastPerson; rec.anyPerson = prev.anyPerson; rec.continued = true; rec.tries = (prev.tries || 0) + (prev.firstData && Date.now() - prev.firstData > MAX - 15e3 ? 0 : 1); if (prev.batteryLinked) { rec.batteryLinked = true; rec.linkedAt = prev.linkedAt; rec.linkedWhy = prev.linkedWhy; } }
   active.set(id, rec);
   try {
@@ -182,7 +191,8 @@ setInterval(() => {
       const person = Math.max(rec.lastPerson || 0, rec.anyPerson || 0) >= rec.trigger, stopped = (rec.vehicleStay || 0) >= rec.trigger;
       if (person || stopped || (blind && hooks.onFrame)) { rec.batteryLinked = true; rec.linkedAt = Date.now(); rec.linkedWhy = person ? '' : stopped ? 'vehicle stopped' : 'checks slow'; startLinked(rec.name, rec.kind, true); }
     }
-    if (rec.source && [...active.values()].some(r => r.name === rec.source && !r.stopping)) continue;   // linked: wait for the camera that saw it
+    const src = rec.source && [...active.values()].find(r => r.name === rec.source && !r.stopping);
+    if (src && !(rec.battery && plainOnly(src) && rec.firstData && Date.now() - rec.firstData > SHORT_LINK)) continue;   // linked: wait for the camera that saw it
     if (!rec.firstData && Date.now() - rec.trigger > 60e3) { rec.stopping = true; try { rec.proc.kill('SIGKILL'); } catch {} continue; }   // camera never woke
     const seenAt = Math.max(rec.lastPerson || 0, rec.anyPerson || 0);   // any person the detector sees holds the recording open
     const person = seenAt && Date.now() - seenAt < PERSON_HOLD;
@@ -191,7 +201,7 @@ setInterval(() => {
     // the "after" time counts from real video too: the camera's wake-up doesn't eat into it
     const minEnd = rec.firstData ? Math.max(rec.firstData + afterSecs(rec.name, rec.kind === 'ding') * 1000,
       !rec.source ? rec.trigger + minRec(rec) : 0) : Infinity;
-    if (plainCap || (!rec.motion && Date.now() > rec.until && Date.now() > minEnd)) { rec.stopping = true; try { rec.stopAt = Date.now(); rec.proc.stdin.write('q'); } catch {} setTimeout(() => { try { rec.proc.kill('SIGKILL'); } catch {} }, 10e3); }
+    if (src || plainCap || (!rec.motion && Date.now() > rec.until && Date.now() > minEnd)) { rec.stopping = true; try { rec.stopAt = Date.now(); rec.proc.stdin.write('q'); } catch {} setTimeout(() => { try { rec.proc.kill('SIGKILL'); } catch {} }, 10e3); }
   }
 }, 1000);
 
@@ -284,6 +294,7 @@ async function finish(rec) {
   const dur = Math.max(1000, end - start);
   onClip(clipId, { camera: rec.name, start, dur, kind: rec.kind === 'ding' ? 'ding' : rec.kind === 'linked' ? 'on_demand_link' : 'motion', labels: {}, at: Date.now(), own: true,
     // for the self-checks: what woke linked battery cameras, and how fast the live check was
+    asked: rec.asked && rec.asked.length ? rec.asked : undefined,   // linked cameras told to record (scorecard.js linksMissed)
     woke: rec.batteryLinked && !rec.source ? (rec.linkedWhy || 'person') : rec.kind === 'ding' && !rec.source ? 'doorbell' : undefined,
     looks: rec.looks ? { n: rec.looks.n, ms: Math.round(rec.looks.ms / Math.max(1, rec.looks.n)), fail: rec.looks.fail } : undefined }, rec.file, fs.existsSync(thumb) ? thumb : null);
   made++; lastClip = Date.now(); lastError = null;
@@ -330,4 +341,15 @@ async function trigger(name, kind) {
   const rec = active.get(dev.id); if (rec) rec.motion = false;
 }
 
-module.exports = { start, status, trigger, trackParked, recording: () => [...active.keys()] };
+// The same rule over a finished recording's saved positions (r.dets, pictures evenly spread): did a
+// vehicle pull up and stay?
+function parkedIn(r) {
+  const F = (r && r.dets) || []; let tr = [];
+  for (let i = 0; i < F.length; i++) {
+    tr = trackParked(tr, (F[i] || []).filter(x => x[0] === 'v' && x[1] >= 0.5 && x[4] * x[5] >= 0.004).map(x => x.slice(2)), r.start + i * (r.dur || 0) / F.length, i);
+    if (tr.some(t => t.parked)) return true;
+  }
+  return false;
+}
+
+module.exports = { start, status, trigger, trackParked, parkedIn, recording: () => [...active.keys()] };

@@ -107,7 +107,7 @@ async function autoRepair(h, now) {
 // Busy moments the app deals with itself (slow checks, many wake-ups, many alerts, an alert with nobody
 // found) are kept on System health and reach a phone only if still going after 3 hours: on a day with
 // people about, 11 of them were sent in 3 hours, each about something already over.
-const QUIET = /^(slow|wakes|storm|empty|held)\|/, QUIET_MS = 3 * 36e5;
+const QUIET = /^(slow|wakes|storm|empty|held|links)\|/, QUIET_MS = 3 * 36e5;
 // The camera app leaving motion out needs the owner once, not a new alert each time it recurs.
 const WEEKLY = /^untold\|/;
 async function problem(key, on, title, body, urgent, okTitle, okBody, info, okInfo) {

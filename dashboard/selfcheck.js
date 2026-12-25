@@ -74,8 +74,9 @@ function selfcheck(d) {
       `${fails.length} in the last hour that ended with no recording: ${[...new Set(fails.map(e => e.what))].join(', ')}. Each was retried up to 5 times and its linked cameras woken; the camera hub is restarted automatically after 5 minutes.`,
       `🎞️ ${cam} is recording normally again`, 'No failed recordings in the last hour.');
 
-    // 6. Battery camera woken too often by its links: 6+ linked recordings in two hours.
-    if ((d.battery || []).includes(cam)) {
+    // 6. Battery camera woken often by its links (6+ in two hours) while its battery is low: every motion
+    // wakes linked cameras on purpose while they have charge.
+    if ((d.battery || []).includes(cam) && (((d.levels || {})[cam] ?? 0) < 40)) {
       const woke = clips.filter(c => c.camera === cam && c.own && c.kind === 'on_demand_link' && now - c.start < 2 * HOUR);
       const why = {};
       for (const w of woke) {
@@ -85,7 +86,7 @@ function selfcheck(d) {
       flag('wakes|' + cam, woke.length >= 6, `🔋 ${cam} woken ${woke.length} times in two hours`,
         `By linked recordings (${Object.entries(why).map(([k, n]) => `${k} ${n}`).join(', ')}). Each wake costs battery.`,
         `🔋 ${cam} wake-ups are back to normal`, 'Fewer than 6 in the last two hours.');
-    }
+    } else flag('wakes|' + cam, false, '', '', `🔋 ${cam} wake-ups are back to normal`, 'Its battery has charge for them.');
 
     // 10. Live view unreliable: 2+ live views in a day that dropped by themselves, never showed a
     // picture, or took over 8 s (15 s for a battery camera, which has to wake) to show one, timed on
@@ -112,6 +113,14 @@ function selfcheck(d) {
   flag('freeze', fz.length >= 5, `🥶 The app froze ${fz.length} times in the last hour`,
     `Longest ${fz.length ? Math.round(Math.max(...fz.map(f => f.ms)) / 1000) : 0} s. While frozen it answers nobody: alerts open slowly and picture checks lag. It is logged for a fix.`,
     '🥶 The app has stopped freezing', 'Fewer than 5 in the last hour.');
+
+  // 13. Linked cameras that stayed off while someone was there or a vehicle pulled up (scorecard.js linksMissed()).
+  for (const cam of Object.keys(d.links || {})) {
+    const { of, missed } = d.links[cam];
+    flag('links|' + cam, missed.length >= 1, `🔗 Linked cameras missed ${missed.length} of ${of} visits at ${cam} today`,
+      `${missed.slice(-5).map(m => `${time(m.at)} ${m.missing.join(' and ')} (${m.why})`).join(', ')}. ${cam} itself recorded each of them.`,
+      `🔗 Linked cameras are catching every visit at ${cam}`, 'None missed in the last day.');
+  }
 
   // 7. Security: repeated wrong pairing or invite links (5+ in a day).
   const pf = (d.pairFails || []).filter(t => now - t < 24 * HOUR);
