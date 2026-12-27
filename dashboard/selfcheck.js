@@ -124,8 +124,9 @@ function selfcheck(d) {
 
   // 14. The doorbell sound inside the house could not be played (chime.js).
   const ch = d.chime || {};
-  flag('chime', ch.on && ch.last && !ch.last.ok, '🔔 The doorbell did not sound inside the house',
-    `The home computer could not play it at ${ch.last ? time(ch.last.at) : ''}. Phones still get the doorbell alert.`,
+  const chFail = ch.last && !ch.last.ok;
+  flag('chime', ch.on && (chFail || ch.blind), chFail ? '🔔 The doorbell did not sound inside the house' : '🔔 The doorbell may not be heard inside the house',
+    `${chFail ? `The home computer could not play it at ${time(ch.last.at)}.` : 'The home computer’s speaker volume can’t be checked, so it may be turned down.'} Phones still get the doorbell alert.`,
     '🔔 The doorbell sounds inside again', 'It played.');
 
   // 7. Security: repeated wrong pairing or invite links (5+ in a day).

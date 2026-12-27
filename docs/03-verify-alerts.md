@@ -279,6 +279,11 @@ The chime raises and unmutes the speaker for those seconds, then puts it back. I
 played, build the small volume tool on the home computer (needs Apple's command line tools):
 `clang -O2 -framework CoreAudio -o ~/homecam/speaker-volume scripts/speaker-volume.c`
 
+On some computers macOS won't let the app change the volume at all. Then turn the computer's own volume up and
+leave it up, and add `"fixed": true` to `~/homecam/chime.json`: the app stops touching the volume and plays the
+chime itself softer or louder. It can't notice if someone turns that speaker down later, so check with
+**Play it now** now and then.
+
 A wired doorbell can usually also ring the chime already on your wall: check its in-home chime setting in the
 camera maker's app. The maker's own plug-in chime keeps working alongside this too.
 

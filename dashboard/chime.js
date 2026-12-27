@@ -1,8 +1,9 @@
 // The doorbell inside the house: when someone presses a doorbell, this computer plays a ding-dong
 // through its own speaker (macOS `afplay`). The sound is made here, so there is no file to ship.
 // Off until an admin turns it on (Notifications screen). Settings in ~/homecam/chime.json:
-//   { on, volume (10-100, % of the speaker's full volume), times (1-3 ding-dongs) }
-// The speaker is raised (and unmuted) for the chime only and put back afterwards.
+//   { on, volume (10-100, % of the speaker's full volume), times (1-3 ding-dongs), fixed }
+// The speaker is raised (and unmuted) for the chime only and put back afterwards. fixed: true = the owner
+// keeps the speaker on, so its volume is left alone and the chime itself is played louder or softer.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -11,9 +12,9 @@ const { execFile } = require('child_process');
 const DIR = process.env.HOMECAM_DIR || path.join(os.homedir(), 'homecam');
 const FILE = path.join(DIR, 'chime.json'), WAV = path.join(DIR, 'chime.wav');
 const PLAYER = process.env.HOMECAM_CHIME_PLAYER || '/usr/bin/afplay', OSA = process.env.HOMECAM_CHIME_OSASCRIPT || '/usr/bin/osascript';
-const DEFAULT = { on: false, volume: 80, times: 2 };
+const DEFAULT = { on: false, volume: 80, times: 2, fixed: false };
 
-const clean = s => ({ on: !!(s && s.on), volume: Math.round(Math.min(100, Math.max(10, +(s && s.volume) || DEFAULT.volume))), times: Math.round(Math.min(3, Math.max(1, +(s && s.times) || DEFAULT.times))) });
+const clean = s => ({ on: !!(s && s.on), volume: Math.round(Math.min(100, Math.max(10, +(s && s.volume) || DEFAULT.volume))), times: Math.round(Math.min(3, Math.max(1, +(s && s.times) || DEFAULT.times))), fixed: !!(s && s.fixed) });
 function get() { try { return clean(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return { ...DEFAULT }; } }
 function set(s) {
   const v = clean({ ...get(), ...s });
@@ -38,11 +39,37 @@ function wav(times) {
 }
 
 const run = (cmd, args, ms) => new Promise((ok, no) => execFile(cmd, args, { timeout: ms, killSignal: 'SIGKILL' }, (e, out) => e ? no(e) : ok(String(out))));
+// macOS can hold a sound program started by this app for good (a security check on what started it, seen as
+// a player that never plays), yet lets the same player through as a job of its own. So: one short launchd job per
+// chime, which stops a stuck player, writes how it went, and removes itself.
+const JOB = process.env.HOMECAM_CHIME_JOB ? process.env.HOMECAM_CHIME_JOB === '1' : process.platform === 'darwin' && !process.env.HOMECAM_CHIME_PLAYER;
+const SCRIPT = '"$1" -v "$2" "$3" & p=$!; (sleep "$4"; kill -9 $p) 2>/dev/null & k=$!; wait $p; e=$?; kill $k 2>/dev/null; echo "exit $e" > "$5"; /bin/launchctl remove "$6"';
+let jobs = 0;
+async function sound(gain, ms) {
+  if (!JOB) return run(PLAYER, ['-v', String(gain), WAV], ms);
+  const label = `homecam.chime.${process.pid}.${++jobs}`, out = path.join(DIR, `chime-${process.pid}-${jobs}.out`);
+  try {
+    await run('/bin/launchctl', ['submit', '-l', label, '--', '/bin/bash', '-c', SCRIPT, 'chime', PLAYER, String(gain), WAV, String(Math.ceil(ms / 1000)), out, label], 4000);
+    for (const end = Date.now() + ms + 2000; Date.now() < end;) {
+      await new Promise(ok => setTimeout(ok, 150));
+      let e = null; try { e = /^exit (\d+)/.exec(fs.readFileSync(out, 'utf8')); } catch {}
+      if (e && e[1] === '0') return;
+      if (e) throw new Error('player ended with ' + e[1]);
+    }
+    run('/bin/launchctl', ['remove', label], 4000).catch(() => {});
+    throw new Error('player never finished');
+  } finally { fs.rm(out, { force: true }, () => {}); }
+}
 let last = null, ringing = null, pressAt = 0;   // last: { at, ok, error, test }
 const TOOL = process.env.HOMECAM_CHIME_VOLUME_TOOL || path.join(DIR, 'speaker-volume');   // scripts/speaker-volume.c, if built
 // The speaker's volume and mute, { v, muted }; with w given, sets them first. AppleScript hung for good on a
 // computer up for 22 days (its speaker was at 0 and muted, so the chime would have been silent), hence TOOL.
+let stuckAt = 0;   // the volume could not be reached: don't hold up a real press for it again for 6 h
 async function speaker(w) {
+  if (Date.now() - stuckAt < 216e5) throw new Error('not reachable from this app');
+  try { return await speakerNow(w); } catch (e) { if (e.killed) stuckAt = Date.now(); throw e; }
+}
+async function speakerNow(w) {
   let m;
   if (fs.existsSync(TOOL)) m = /^(\d+) ([01])/.exec(await run(TOOL, w ? [String(w.v), w.muted ? '1' : '0'] : [], 2500));
   else {
@@ -56,11 +83,11 @@ async function play(s) {
   fs.writeFileSync(WAV, wav(s.times));
   // Can't set the volume: play all the same (it may be loud enough), but say so, since it may be silent.
   let before = null, trouble = null;
-  try { before = await speaker(); const now = await speaker({ v: s.volume, muted: false }); if (now.muted || Math.abs(now.v - s.volume) > 10) trouble = `speaker stayed at ${now.v}%${now.muted ? ', muted' : ''}`; }
+  if (!s.fixed) try { before = await speaker(); const now = await speaker({ v: s.volume, muted: false }); if (now.muted || Math.abs(now.v - s.volume) > 10) trouble = `speaker stayed at ${now.v}%${now.muted ? ', muted' : ''}`; }
   catch (e) { trouble = 'could not set the speaker volume: ' + String(e.message || e).slice(0, 80); }
   try {
     for (let n = 1; ; n++) {   // the player sometimes never starts: give up on it soon and start another
-      try { await run(PLAYER, [WAV], s.times * 2400 + 3000); break; } catch (e) { if (n >= 3) throw e; console.log(new Date().toISOString(), 'chime: player stuck, trying again'); }
+      try { await sound(s.fixed ? s.volume / 100 : 1, s.times * 2400 + 3000); break; } catch (e) { if (n >= 3) throw e; console.log(new Date().toISOString(), 'chime: player stuck, trying again'); }
     }
   } finally { if (before) await speaker(before).catch(() => {}); }
   if (trouble) throw new Error(trouble);
@@ -76,4 +103,7 @@ async function ring(opt) {
   return ringing;
 }
 
-module.exports = { get, set, ring, wav, status: () => ({ ...get(), last }) };
+// Find out early whether the volume can be reached, so the first press after a restart isn't the one that waits.
+setTimeout(() => { const s = get(); if (s.on && !s.fixed && !ringing) speaker().catch(() => {}); }, 20e3).unref();
+
+module.exports = { get, set, ring, wav, status: () => { const s = get(); return { ...s, last, blind: !s.fixed && Date.now() - stuckAt < 216e5 }; } };
