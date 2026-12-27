@@ -39,16 +39,31 @@ function wav(times) {
 
 const run = (cmd, args, ms) => new Promise((ok, no) => execFile(cmd, args, { timeout: ms, killSignal: 'SIGKILL' }, (e, out) => e ? no(e) : ok(String(out))));
 let last = null, ringing = null, pressAt = 0;   // last: { at, ok, error, test }
+const TOOL = process.env.HOMECAM_CHIME_VOLUME_TOOL || path.join(DIR, 'speaker-volume');   // scripts/speaker-volume.c, if built
+// The speaker's volume and mute, { v, muted }; with w given, sets them first. AppleScript hung for good on a
+// computer up for 22 days (its speaker was at 0 and muted, so the chime would have been silent), hence TOOL.
+async function speaker(w) {
+  let m;
+  if (fs.existsSync(TOOL)) m = /^(\d+) ([01])/.exec(await run(TOOL, w ? [String(w.v), w.muted ? '1' : '0'] : [], 2500));
+  else {
+    if (w) await run(OSA, ['-e', `set volume output volume ${w.v}`, '-e', `set volume ${w.muted ? 'with' : 'without'} output muted`], 2500);
+    m = /(\d+)\D+(true|false)/.exec(await run(OSA, ['-e', 'set v to (get volume settings)', '-e', '(output volume of v as text) & " " & (output muted of v as text)'], 2500));
+  }
+  if (!m) throw new Error('speaker volume unreadable');
+  return { v: +m[1], muted: m[2] === '1' || m[2] === 'true' };
+}
 async function play(s) {
   fs.writeFileSync(WAV, wav(s.times));
-  // The volume step must never cost the chime: if it can't be read or set, play at the volume as it is.
-  let before = null;
+  // Can't set the volume: play all the same (it may be loud enough), but say so, since it may be silent.
+  let before = null, trouble = null;
+  try { before = await speaker(); const now = await speaker({ v: s.volume, muted: false }); if (now.muted || Math.abs(now.v - s.volume) > 10) trouble = `speaker stayed at ${now.v}%${now.muted ? ', muted' : ''}`; }
+  catch (e) { trouble = 'could not set the speaker volume: ' + String(e.message || e).slice(0, 80); }
   try {
-    const m = /(\d+)\D+(true|false)/.exec(await run(OSA, ['-e', 'set v to (get volume settings)', '-e', '(output volume of v as text) & " " & (output muted of v as text)'], 1500));
-    if (m) { before = { v: +m[1], muted: m[2] === 'true' }; await run(OSA, ['-e', `set volume output volume ${s.volume}`, '-e', 'set volume without output muted'], 1500); }
-  } catch {}
-  try { await run(PLAYER, [WAV], 15e3); }
-  finally { if (before) run(OSA, ['-e', `set volume output volume ${before.v}`, '-e', `set volume ${before.muted ? 'with' : 'without'} output muted`], 3000).catch(() => {}); }
+    for (let n = 1; ; n++) {   // the player sometimes never starts: give up on it soon and start another
+      try { await run(PLAYER, [WAV], s.times * 2400 + 3000); break; } catch (e) { if (n >= 3) throw e; console.log(new Date().toISOString(), 'chime: player stuck, trying again'); }
+    }
+  } finally { if (before) await speaker(before).catch(() => {}); }
+  if (trouble) throw new Error(trouble);
 }
 // Ring it. The same press can be reported twice (the camera's event and the log check): 10 s apart at least.
 async function ring(opt) {

@@ -1288,7 +1288,7 @@ function renderNotify() {
   const chPost = async (p, b) => { const r = await fetch('/api/chime' + p, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(b || {}) }); const j = await r.json().catch(() => ({})); if (j.volume) S.chime = j; return r.ok; };
   if ($('chon')) $('chon').onclick = async () => { await chPost('', { on:!C.on }); render(); };
   document.querySelectorAll('[data-chv]').forEach(b => b.onclick = async () => { await chPost('', { volume:+b.dataset.chv }); render(); });
-  if ($('chtest')) $('chtest').onclick = async () => { const b = $('chtest'), m = $('chmsg'); b.disabled = true; b.textContent = 'Playing…'; const ok = await chPost('/test').catch(() => false); b.disabled = false; b.textContent = 'Play it now'; m.innerHTML = `<div class="note">${ok ? 'Played on the home computer. If you did not hear it, choose a louder setting.' : 'It could not be played. Check that the home computer is on.'}</div>`; };
+  if ($('chtest')) $('chtest').onclick = async () => { const b = $('chtest'), m = $('chmsg'); b.disabled = true; b.textContent = 'Playing…'; const ok = await chPost('/test').catch(() => false); b.disabled = false; b.textContent = 'Play it now'; m.innerHTML = `<div class="note">${ok ? 'Played on the home computer. If you did not hear it, choose a louder setting.' : 'It could not be played, or the speaker stayed muted. Check the sound settings on the home computer.'}</div>`; };
   const msg = t => { S.nMsg = t; const m = $('nmsg'); if (m) m.innerHTML = `<div class="note">${esc(t)}</div>`; };
   const on = $('pon');
   if (on) on.onclick = async () => {

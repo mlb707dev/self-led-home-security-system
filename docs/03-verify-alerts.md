@@ -275,6 +275,10 @@ its own speaker when a doorbell is pressed. It is off until you turn it on.
 3. If it's too quiet there, move the computer, plug a speaker into it, or pair a Bluetooth speaker with it and
    make that its sound output (System Settings → Sound).
 
+The chime raises and unmutes the speaker for those seconds, then puts it back. If the test says it could not be
+played, build the small volume tool on the home computer (needs Apple's command line tools):
+`clang -O2 -framework CoreAudio -o ~/homecam/speaker-volume scripts/speaker-volume.c`
+
 A wired doorbell can usually also ring the chime already on your wall: check its in-home chime setting in the
 camera maker's app. The maker's own plug-in chime keeps working alongside this too.
 
