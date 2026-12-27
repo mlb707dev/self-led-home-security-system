@@ -8,7 +8,7 @@ self.addEventListener('push', e => {
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
   // Also tell an open app: on iPhone, tapping the banner while the app is on screen does nothing,
   // so the page shows its own alert bar that opens the event.
-  const tellOpen = self.clients.matchAll({ type: 'window' }).then(list => { for (const c of list) c.postMessage({ pushed: { title: d.title || 'Home Security', body: d.body || '', url: d.url || '/', at: Date.now() } }); }).catch(() => {});
+  const tellOpen = self.clients.matchAll({ type: 'window' }).then(list => { for (const c of list) c.postMessage({ pushed: { title: d.title || 'Home Security', body: d.body || '', url: d.url || '/', tag: d.tag || '', at: Date.now() } }); }).catch(() => {});
   // Keep the alert on the phone (newest 40), so a tap opens it at once even while the phone is still
   // reconnecting: looking it up on the home computer took up to 16 s and showed the dashboard.
   const keep = d.a && d.a.id ? caches.open('hc-alerts').then(async c => {
@@ -24,6 +24,8 @@ self.addEventListener('push', e => {
   }
   e.waitUntil(Promise.all([keep, self.registration.showNotification(d.title || 'Home Security', {
     body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag,
+    // a doorbell stays up until it is dealt with and buzzes longer, where the phone allows it (Android, computers)
+    ...(/^door-/.test(d.tag || '') ? { requireInteraction: true, vibrate: [400, 150, 400, 150, 800] } : {}),
     icon: '/icon-192.png', badge: '/icon-192.png', data: { url: d.url || '/' },
   }), tellOpen]));
 });

@@ -122,6 +122,12 @@ function selfcheck(d) {
       `🔗 Linked cameras are catching every visit at ${cam}`, 'None missed in the last day.');
   }
 
+  // 14. The doorbell sound inside the house could not be played (chime.js).
+  const ch = d.chime || {};
+  flag('chime', ch.on && ch.last && !ch.last.ok, '🔔 The doorbell did not sound inside the house',
+    `The home computer could not play it at ${ch.last ? time(ch.last.at) : ''}. Phones still get the doorbell alert.`,
+    '🔔 The doorbell sounds inside again', 'It played.');
+
   // 7. Security: repeated wrong pairing or invite links (5+ in a day).
   const pf = (d.pairFails || []).filter(t => now - t < 24 * HOUR);
   flag('pairing', pf.length >= 5, `🔐 ${pf.length} wrong pairing attempts today`,

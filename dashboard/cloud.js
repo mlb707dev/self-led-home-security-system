@@ -34,7 +34,7 @@ const SETTINGS_DAYS = 30;
 // What a new computer needs to carry on as before: settings, people and their sign-in links,
 // phones' notification subscriptions, recordings list and history. Not the hub's login
 // (.dashboard-cred: a new hub has its own), not the cloud files (the kit has those), not caches.
-const SETTINGS_FILES = ['cameras.json', 'camera-settings.json', 'dashboard-prefs.json', 'dashboard-users.json', '.dashboard-key',
+const SETTINGS_FILES = ['cameras.json', 'chime.json', 'camera-settings.json', 'dashboard-prefs.json', 'dashboard-users.json', '.dashboard-key',
   '.tailscale-api', 'push-vapid.json', 'push-subs.json', 'clips.json', 'events.log', 'alert-history.json', 'outages.json',
   'around.json', 'around-history.json', 'around-places.json', 'around-mail.json', 'around-mail-items.json', 'ring-neighbors.json', 'ring-neighbors-items.json', 'starred.json', 'battery-history.json', 'archive.json',
   'watchdog.json', 'recap.json', 'tuning.json', 'warm-cameras.json', 'live-times.json', 'perf-history.json', 'brand'];

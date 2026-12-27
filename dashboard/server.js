@@ -249,6 +249,7 @@ const archive = require('./archive');
 const recorder = require('./recorder');
 const stillspots = require('./stillspots');
 const { selfcheck } = require('./selfcheck');
+const chime = require('./chime');
 const cloud = require('./cloud');
 // This computer's own recordings (motion / doorbell → clip), unless HOMECAM_RECORD=0.
 // Live views are recorded too (livestream.js) and kept as "Live view" recordings in Activity.
@@ -260,7 +261,8 @@ if (livestream && labeler && process.env.HOMECAM_LABELS !== 'readonly') livestre
 // Fast alerts come from the recorder: a doorbell press the instant it happens, and people or
 // animals from the live picture while the clip is still recording (see fastLook below).
 if (labeler && process.env.HOMECAM_LABELS !== 'readonly') recorder.start(live.connect, camsettings, labeler.addOwn, {
-  onDing: name => (warmCamera(name, 60e3, true), notify('doorbell', { title: `🔔 Doorbell at ${name}`, body: 'Someone is at the door · tap to see', url: camUrl(name), tag: 'door-' + name }, 'door|' + name, 20e3, name)),
+  // rings inside the house too (chime.js); the person who rang gets no second alert on top of this one
+  onDing: name => (chime.ring(), FAST.set('person|' + name, Date.now()), warmCamera(name, 60e3, true), notify('doorbell', { title: `🔔🔔 DOORBELL: someone is at ${name}`, body: 'Tap to see who it is', url: camUrl(name), tag: 'door-' + name }, 'door|' + name, 20e3, name)),
   onFrame: (name, jpg, rec) => fastLook(name, jpg, rec),
   // Motion alerts go out the moment the camera reports it (the log check below is the backstop),
   // and the camera's live picture starts warming so a tap on the alert opens straight away.
@@ -668,7 +670,7 @@ http.createServer(async (req, res) => {
         if (!optBy.has(c.camera)) { let o = null; try { o = labelRules(c.camera); } catch {} optBy.set(c.camera, o); }
         const o = optBy.get(c.camera); return (o && relabelKept(c, o)) || c.labels || {};
       };
-      self = selfcheck({ now: Date.now(), links: labeler ? scorecard.linksMissed({ clips: labeler.clips(), ...peopleOpts(), person: c => !!labelsOf(c).person, parked: recorder.parkedIn }, Date.now() - 864e5, Date.now() - 15 * 60e3) : {}, freezes, taps: tapTrouble(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
+      self = selfcheck({ now: Date.now(), links: labeler ? scorecard.linksMissed({ clips: labeler.clips(), ...peopleOpts(), person: c => !!labelsOf(c).person, parked: recorder.parkedIn }, Date.now() - 864e5, Date.now() - 15 * 60e3) : {}, freezes, chime: chime.status(), taps: tapTrouble(), alerts: ALERTS.filter(a => Date.now() - a.at < 864e5), clips: labeler ? Object.values(labeler.clips()).filter(c => Date.now() - c.start < 864e5) : [],
         labelsOf, battery: cameras.filter(c => c.battery != null).map(c => c.name), levels: Object.fromEntries(cameras.map(c => [c.name, c.battery])), recErrors: recorder.status().errors || [], pairFails, live: readJ(PERF_LIVE, []).filter(x => Date.now() - x.at < 864e5), streamIssues: readJ(STREAM_ISSUES, []).filter(x => Date.now() - x.at < 864e5), cloud: cloud && cloud.status ? cloud.status() : null, rssMB: Math.round(process.memoryUsage().rss / 1e6) });
     } catch (e) { console.log(new Date().toISOString(), 'selfcheck failed', String(e.message || e).slice(0, 120)); }
     let diskFreeGB = null; try { const s = fs.statfsSync(HOME); diskFreeGB = +(s.bavail * s.bsize / 1e9).toFixed(1); } catch {}
@@ -1022,6 +1024,16 @@ http.createServer(async (req, res) => {
       json(res, 404, { error: 'not found' });
     });
   }
+  // The doorbell sound inside the house (chime.js), admins only: settings, and a test that plays it now.
+  if (url.pathname === '/api/chime' || url.pathname === '/api/chime/test') {
+    if (!admin) return json(res, 403, { error: 'admins only' });
+    if (req.method === 'GET' && url.pathname === '/api/chime') return json(res, 200, chime.status());
+    if (req.method !== 'POST' || !(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 400, { error: 'bad request' });
+    if (url.pathname === '/api/chime/test') return chime.ring({ test: true }).then(ok => json(res, ok ? 200 : 502, chime.status()));
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 1000) req.destroy(); });
+    return req.on('end', () => { try { chime.set(JSON.parse(body)); json(res, 200, chime.status()); } catch (e) { json(res, 400, { error: String(e.message || e).slice(0, 120) }); } });
+  }
   // The mailbox that Nextdoor / Ring Neighbors emails arrive in (admins only; the password is never sent back).
   if (url.pathname === '/api/around/mail') {
     if (!admin) return json(res, 403, { error: 'admins only' });
@@ -1351,6 +1363,7 @@ async function fastLook(name, jpg, rec) {
   for (const kind of ['person', 'animal']) {
     if (cs.show[kind] === false || (rec.alerted || {})[kind]) continue;
     if (rec.source && linkQuiet(name, kind)) continue;
+    if (kind === 'person' && rec.kind === 'ding') continue;   // the doorbell alert already said so
     let best = Math.max(0, ...dets.filter(d => d.c === kind && d.s >= opt.min && opt.keep(d)).map(d => d.s)), early = false;
     // First 15 s after the motion: the stream here starts 0-7 s late (no prebuffer on cameras that
     // stop detecting while streaming) and its first pictures are poor, so a person already at the
@@ -1386,11 +1399,12 @@ const seenOnce = k => { if (NOTE.seen.has(k)) return false; NOTE.seen.add(k); if
 const camUrl = c => '/#/cam/' + encodeURIComponent(c);
 // fast: doorbell presses and plain motion, straight from the alert log
 setInterval(() => {
+  for (const e of parse().events) if (e.type === 'doorbell' && e.start >= NOTE.started - 2e3 && Date.now() - e.start < 30e3 && seenOnce('c|' + e.camera + '|' + e.start)) chime.ring();   // backstop
   if (!push.count()) return;
   for (const e of parse().events) {
     if (e.start < NOTE.started - 2e3 || Date.now() - e.start > 120e3) continue;
     if (e.type === 'doorbell' && seenOnce('d|' + e.camera + '|' + e.start))
-      notify('doorbell', { title: `🔔 Doorbell at ${e.camera}`, body: 'Someone is at the door · tap to see', url: camUrl(e.camera), tag: 'door-' + e.camera }, 'door|' + e.camera, 20e3, e.camera);
+      notify('doorbell', { title: `🔔🔔 DOORBELL: someone is at ${e.camera}`, body: 'Tap to see who it is', url: camUrl(e.camera), tag: 'door-' + e.camera }, 'door|' + e.camera, 20e3, e.camera);
     if (e.type === 'motion' && camsettings.get(e.camera).show.motion && seenOnce('m|' + e.camera + '|' + e.start))
       notify('motion', { title: `🏃 Motion at ${e.camera}`, body: 'Tap to see', url: camUrl(e.camera), tag: 'motion-' + e.camera }, 'motion|' + e.camera, 5 * 60e3, e.camera);
   }

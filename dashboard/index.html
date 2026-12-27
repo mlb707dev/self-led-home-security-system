@@ -68,7 +68,7 @@
   .ev .t { font-weight:700; } .ev .with { color:var(--mid); font-weight:500; font-size:13px; }
   .tags { display:inline-flex; gap:4px; flex-wrap:wrap; align-items:center; vertical-align:middle; }
   .tag { white-space:nowrap; font-size:11px; font-weight:700; border-radius:6px; padding:1px 6px; background:#222733; color:var(--text); }
-  .tag.person { background:#3b2a07; color:#ffd58a; } .tag.vehicle { background:#0f2f4a; color:#9fd2ff; } .tag.animal { background:#173a26; color:#9ff0c0; } .tag.ring { background:#1d3a6b; color:#cfe1ff; }
+  .tag.person { display:inline; padding:1px 6px; margin:0; border:0; border-radius:6px; background:#3b2a07; color:#ffd58a; } .tag.vehicle { background:#0f2f4a; color:#9fd2ff; } .tag.animal { background:#173a26; color:#9ff0c0; } .tag.ring { background:#1d3a6b; color:#cfe1ff; }
   .camchip { font-size:12px; color:var(--blue); background:none; border:0; padding:0 6px 0 0; cursor:pointer; }
   .play { margin-left:6px; font-size:12px; color:var(--blue); text-decoration:none; white-space:nowrap; }
   .ev .time { margin-left:auto; color:var(--mid); font-size:13px; text-align:right; white-space:nowrap; }
@@ -199,6 +199,12 @@
   .applinks { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 10px; }
   .inalert { position:fixed; left:10px; right:10px; top:calc(8px + env(safe-area-inset-top)); z-index:150; display:flex; align-items:center; gap:10px; background:var(--card); border:1px solid var(--blue); border-radius:14px; padding:10px 12px; box-shadow:0 10px 30px rgba(0,0,0,.55); transform:translateY(calc(-100% - 20px - env(safe-area-inset-top))); transition:transform .22s ease; cursor:pointer; max-width:520px; margin:0 auto; }
   .inalert.show { transform:none; }
+  .inalert.door { flex-wrap:wrap; justify-content:center; text-align:center; background:#1a4fb0; border:2px solid #9cc3ff; padding:20px 16px; }
+  .inalert.door .ia-bell { flex:1 0 100%; font-size:52px; line-height:1.1; animation:bell .5s ease-in-out 8 alternate; transform-origin:50% 10%; }
+  .inalert.door .ia-txt { flex:1 0 100%; } .inalert.door .ia-t { font-size:22px; white-space:normal; color:#fff; } .inalert.door .ia-b { display:none; }
+  .inalert.door .ia-go { background:#fff; color:#123a85; font-size:17px; padding:13px 24px; } .inalert.door .ia-x { color:#fff; position:absolute; top:6px; right:8px; font-size:26px; }
+  @keyframes bell { from { transform:rotate(-16deg); } to { transform:rotate(16deg); } } @media (prefers-reduced-motion: reduce) { .inalert.door .ia-bell { animation:none; } }
+  .ev.door { border:2px solid var(--blue); background:rgba(61,139,253,.14); } .ev.door .ringing { color:#cfe1ff; font-weight:800; font-size:14px; }
   .inalert .ia-t { font-weight:800; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .inalert .ia-b { font-size:13px; color:var(--mid); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .inalert .ia-txt { flex:1; min-width:0; } .inalert .ia-go { background:var(--blue); color:#fff; border:0; border-radius:10px; font-weight:800; padding:8px 12px; flex-shrink:0; } .inalert .ia-x { background:none; border:0; color:var(--mid); font-size:20px; padding:4px 6px; flex-shrink:0; }
   .ptr { position:fixed; left:50%; top:calc(8px + env(safe-area-inset-top)); z-index:70; transform:translate(-50%, -60px); background:var(--card); border:1px solid var(--line); color:var(--text); border-radius:999px; padding:7px 14px; font-size:13px; font-weight:600; box-shadow:0 6px 20px rgba(0,0,0,.4); pointer-events:none; transition:transform .15s; white-space:nowrap; }
@@ -357,8 +363,8 @@ function eventRows(evs, showCam) {
     const with_ = withCams.length ? `<div class="m">🔗 also recorded: ${withCams.map(c => {
       const px = partners.find(x => x.camera === c);
       return `<button class="camchip" data-cam="${esc(c)}" ${px && clipEv ? `data-set="${clipEv.clip}" data-clip="${px.clip}"` : ''}>${esc(c)} ${tagsOf(px ? [px] : g.evs.filter(x => x.camera === c))}</button>`; }).join('')}</div>` : '';
-    html += `<div class="ev" data-cam="${esc(e.camera)}" ${clipEv ? `data-clip="${clipEv.clip}"` : ''}>${pic}
-      <div style="min-width:0"><div class="t">${g.evs.some(x => starred(x.clip)) ? '<span class="starmark" aria-label="Starred">⭐</span> ' : ''}${title} <span class="tags">${tagsOf(own)}</span></div><div class="m">${sub}${clipEv ? '<span class="play">▶ Play</span>' : ''}</div>${e.type === 'linked' ? `<div class="m">🔗 Recording because of ${origin ? esc(KIND[origin.type] || 'motion').toLowerCase() + ' at <b>' + esc(origin.camera) + '</b>' : 'a linked camera'}</div>` : ''}${with_}</div>
+    html += `<div class="ev${ring ? ' door' : ''}" data-cam="${esc(e.camera)}" ${clipEv ? `data-clip="${clipEv.clip}"` : ''}>${pic}
+      <div style="min-width:0"><div class="t">${g.evs.some(x => starred(x.clip)) ? '<span class="starmark" aria-label="Starred">⭐</span> ' : ''}${title} <span class="tags">${tagsOf(own)}</span></div><div class="m">${ring ? '<span class="ringing">🔔 Doorbell rang</span>' + (dur ? ' · ' + dur : '') : sub}${clipEv ? '<span class="play">▶ Play</span>' : ''}</div>${e.type === 'linked' ? `<div class="m">🔗 Recording because of ${origin ? esc(KIND[origin.type] || 'motion').toLowerCase() + ' at <b>' + esc(origin.camera) + '</b>' : 'a linked camera'}</div>` : ''}${with_}</div>
       <div class="time">${fmtTime(e.start)}</div></div>`;
   }
   return html || `<div class="empty">${S.type === 'starred' ? 'No starred recordings yet. Open a recording and tap ☆ Star to keep it.' : 'No events match.'}</div>`;
@@ -1240,7 +1246,7 @@ async function pushState() {
   if (st.sub) { try { st.prefs = (await pushPost('status', { endpoint: st.sub.endpoint })).prefs; } catch {} }
   return st;
 }
-async function openNotify() { stopLiveStream(); S.liveOn = null; S.edit = false; S.view = 'notify'; S.nMsg = ''; window.scrollTo(0, 0); S.push = await pushState(); render(); }
+async function openNotify() { stopLiveStream(); S.liveOn = null; S.edit = false; S.view = 'notify'; S.nMsg = ''; window.scrollTo(0, 0); S.push = await pushState(); S.chime = await fetch('/api/chime', { cache:'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null); render(); }
 function renderNotify() {
   const P = S.push || {};
   let body;
@@ -1273,8 +1279,16 @@ function renderNotify() {
       <div class="note">These choices are for this phone only; everyone in the home sets their own.</div>
       <div class="ctlrow"><button class="chip primary" id="ptest">Send a test</button><button class="chip" id="poff">Turn off on this phone</button></div>`;
   }
-  $('app').innerHTML = `<a class="back" id="back">‹ Done</a><h2 class="sec">Notifications on this device</h2>${body}<div id="nmsg">${S.nMsg ? `<div class="note">${esc(S.nMsg)}</div>` : ''}</div>`;
+  const C = S.chime, chimeBox = !C ? '' : `<h2 class="sec">Doorbell inside the house</h2>
+      <div class="setrow"><span>🔔 Ring inside<small>The home computer plays a ding-dong through its speaker when someone presses the doorbell, for everyone at home, even during quiet hours.</small></span><button class="switch ${C.on ? 'on' : ''}" id="chon" aria-label="Ring inside"></button></div>
+      ${C.on ? `<div class="setrow" style="flex-wrap:wrap"><span>Loudness</span><span class="seg">${[[50, 'Soft'], [80, 'Loud'], [100, 'Loudest']].map(([v, l]) => `<button data-chv="${v}" class="${C.volume === v ? 'on' : ''}">${l}</button>`).join('')}</span></div>` : ''}
+      <div class="ctlrow"><button class="chip" id="chtest">Play it now</button></div><div id="chmsg"></div>`;
+  $('app').innerHTML = `<a class="back" id="back">‹ Done</a><h2 class="sec">Notifications on this device</h2>${body}${chimeBox}<div id="nmsg">${S.nMsg ? `<div class="note">${esc(S.nMsg)}</div>` : ''}</div>`;
   $('back').onclick = () => { S.view = null; window.scrollTo(0, 0); render(); };
+  const chPost = async (p, b) => { const r = await fetch('/api/chime' + p, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(b || {}) }); const j = await r.json().catch(() => ({})); if (j.volume) S.chime = j; return r.ok; };
+  if ($('chon')) $('chon').onclick = async () => { await chPost('', { on:!C.on }); render(); };
+  document.querySelectorAll('[data-chv]').forEach(b => b.onclick = async () => { await chPost('', { volume:+b.dataset.chv }); render(); });
+  if ($('chtest')) $('chtest').onclick = async () => { const b = $('chtest'), m = $('chmsg'); b.disabled = true; b.textContent = 'Playing…'; const ok = await chPost('/test').catch(() => false); b.disabled = false; b.textContent = 'Play it now'; m.innerHTML = `<div class="note">${ok ? 'Played on the home computer. If you did not hear it, choose a louder setting.' : 'It could not be played. Check that the home computer is on.'}</div>`; };
   const msg = t => { S.nMsg = t; const m = $('nmsg'); if (m) m.innerHTML = `<div class="note">${esc(t)}</div>`; };
   const on = $('pon');
   if (on) on.onclick = async () => {
@@ -2295,18 +2309,36 @@ let alertOpenedAt = 0, lastAlertUrl = '';
 let inAlertTimer = 0;
 // Never left over: iPhone freezes the 20 s timer while the app is away, and a stale bar at the top
 // was tapped while a newly tapped alert was opening.
-function inAlertHide() { clearTimeout(inAlertTimer); const el = document.getElementById('inalert'); if (el) el.classList.remove('show'); }
+let doorUntil = 0;   // a doorbell alert is showing until then
+function inAlertHide() { doorUntil = 0; clearTimeout(inAlertTimer); const el = document.getElementById('inalert'); if (el) el.classList.remove('show'); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) inAlertHide(); });
+// The doorbell's own sound while the app is open. Phones only let a page make sound after a touch, so the
+// first touch readies it.
+let doorAudio = null;
+addEventListener('pointerdown', () => { try { doorAudio = doorAudio || new (window.AudioContext || window.webkitAudioContext)(); if (doorAudio.state !== 'running') doorAudio.resume(); } catch {} }, { passive: true });
+function dingDong() {
+  const A = doorAudio; if (!A) return;
+  const go = () => { for (const r of [0, 2.2]) for (const [f, at] of [[659.26, 0], [523.25, 0.65]]) for (const [k, g] of [[1, 0.5], [2, 0.2], [3, 0.09]]) {
+    const o = A.createOscillator(), v = A.createGain(), t = A.currentTime + r + at + 0.05;
+    o.frequency.value = f * k; v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(g, t + 0.01); v.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+    o.connect(v); v.connect(A.destination); o.start(t); o.stop(t + 1.6); } };
+  if (A.state === 'running') go(); else A.resume().then(go).catch(() => {});
+}
 function inAppAlert(p) {
   if (!p || !p.url) return;
+  const door = /^door-/.test(p.tag || '');
+  if (!door && Date.now() < doorUntil) return;   // nothing covers a ringing doorbell
+  if (door) { doorUntil = Date.now() + 60e3; dingDong(); }
   let el = document.getElementById('inalert');
   if (!el) { el = document.createElement('div'); el.id = 'inalert'; el.className = 'inalert'; el.setAttribute('role', 'alert'); document.body.appendChild(el); }
   el.innerHTML = `<div class="ia-txt"><div class="ia-t">${esc(p.title || 'Alert')}</div>${p.body ? `<div class="ia-b">${esc(p.body)}</div>` : ''}</div><button class="ia-go">View</button><button class="ia-x" aria-label="Dismiss">×</button>`;
+  el.classList.toggle('door', door);
+  if (door) { el.querySelector('.ia-t').textContent = String(p.title || 'Doorbell').replace(/^[🔔\s]+/u, ''); el.querySelector('.ia-go').textContent = 'See who it is'; el.insertAdjacentHTML('afterbegin', '<div class="ia-bell">🔔</div>'); }
   const hide = inAlertHide;
   el.onclick = ev => { hide(); if (ev.target.closest('.ia-x')) return; tapDiag('banner', { url: p.url }); openFromAlert(p.url); };
   requestAnimationFrame(() => el.classList.add('show'));
-  clearTimeout(inAlertTimer); inAlertTimer = setTimeout(hide, 20e3);
-  try { navigator.vibrate && navigator.vibrate(80); } catch {}
+  clearTimeout(inAlertTimer); inAlertTimer = setTimeout(hide, door ? 60e3 : 20e3);
+  try { navigator.vibrate && navigator.vibrate(door ? [400, 150, 400, 150, 800] : 80); } catch {}
 }
 function tapDiag(ev, x) { try { fetch('/api/tapdiag', { method:'POST', keepalive:true, headers:{ 'content-type':'application/json' }, body: JSON.stringify({ ev, hash: location.hash, standalone: isStandalone(), visible: !document.hidden, view: S.view, route: route(), ...(x || {}) }) }).catch(() => {}); } catch {} }
 // While a tapped alert is being looked up, cover the dashboard so the first thing seen is not the

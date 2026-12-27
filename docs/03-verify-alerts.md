@@ -61,7 +61,7 @@ with the fix. Like every watchdog alert, it is repeated once a day while the pro
 
 ## What a tapped alert opens
 
-Every camera alert names its camera in the title ("🔔 Doorbell at Porch", "🏃 Motion at Driveway"), so the lock screen shows where it happened. On iPhone, Settings → Notifications → Show Previews → **Always** shows it even while the phone is locked.
+Every camera alert names its camera in the title ("🔔🔔 DOORBELL: someone is at Porch", "🏃 Motion at Driveway"), so the lock screen shows where it happened. On iPhone, Settings → Notifications → Show Previews → **Always** shows it even while the phone is locked.
 
 - **Doorbell, person, vehicle, animal or motion**: the recording of that exact event plays from
   its start, however long ago the alert came, over that camera's page (closing it leaves a card
@@ -195,6 +195,7 @@ only if no alert for that visit had already reached your phone:
 - 📣 4 or more alerts from one camera in 30 minutes.
 - 👆 A tapped alert that took over 8 seconds, could not reach the home computer, or did not stay open.
 - 🔗 Linked cameras that stayed off while a person was at the first camera or a vehicle pulled up.
+- 🔔 The doorbell sound inside the house could not be played.
 - 🥶 The app freezing for over 2 seconds, 5 or more times in an hour.
 - 👻 2 or more person alerts in a day where neither the recording here nor the camera app's own shows a person (any detection of a person, even a weak one, counts as one).
 - ⏱️ 3 or more nearly 10-minute recordings in two hours with nobody in them.
@@ -264,3 +265,19 @@ app fully and open it again.
 This is a digital zoom of what the camera sends. Aiming the camera or changing its own field of
 view is done on the camera itself or in the maker's app.
 
+## Ring the doorbell inside the house
+
+Menu → **Notifications** → **Doorbell inside the house** (admins). The home computer plays a ding-dong through
+its own speaker when a doorbell is pressed. It is off until you turn it on.
+
+1. Turn on **Ring inside** and choose how loud.
+2. Tap **Play it now** and listen from the rooms where you usually are.
+3. If it's too quiet there, move the computer, plug a speaker into it, or pair a Bluetooth speaker with it and
+   make that its sound output (System Settings → Sound).
+
+A wired doorbell can usually also ring the chime already on your wall: check its in-home chime setting in the
+camera maker's app. The maker's own plug-in chime keeps working alongside this too.
+
+With the app open, a press fills the top of the screen for a minute and plays the same sound (touch the screen
+once first; the phone's silent switch still applies). On the lock screen a web app can't choose its own sound,
+so an iPhone plays its normal notification tone there.
