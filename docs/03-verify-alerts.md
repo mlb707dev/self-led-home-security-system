@@ -284,8 +284,15 @@ leave it up, and add `"fixed": true` to `~/homecam/chime.json`: the app stops to
 chime itself softer or louder. It can't notice if someone turns that speaker down later, so check with
 **Play it now** now and then.
 
-A wired doorbell can usually also ring the chime already on your wall: check its in-home chime setting in the
-camera maker's app. The maker's own plug-in chime keeps working alongside this too.
+### Or ring the chime already on your wall
+
+Many wired doorbells can ring the house chime they are wired to, which needs nothing from the home computer. This is
+set in the camera maker's app, not here. For Ring (other makers are similar): ☰ → **Devices** → your doorbell →
+**Device Settings** → **In-home Chime Settings** → **Chime Type**: Mechanical (a real "ding-dong") or Digital
+(electronic or a melody) → turn the chime toggle on → **Save**. Wait a few minutes, then press the doorbell. If it stays
+silent, the doorbell may be wired past the chime (a power kit in bypass mode); that is a wiring change, with the
+breaker off. Some wired models can't ring a house chime at all: check the maker's list. With this working, leave
+**Ring inside** off. The maker's own plug-in chime works alongside either.
 
 With the app open, a press fills the top of the screen for a minute and plays the same sound (touch the screen
 once first; the phone's silent switch still applies). On the lock screen a web app can't choose its own sound,
