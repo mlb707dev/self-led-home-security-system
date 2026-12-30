@@ -135,12 +135,14 @@ function selfcheck(d) {
     `Someone opened this app's pairing or invite page with a wrong or used link ${pf.length} times in the last day (latest ${pf.length ? time(Math.max(...pf)) : ''}). Attempts are slowed after 5 a minute. If this was not you or your household, make a new pairing key.`,
     '🔐 Pairing attempts have stopped', 'None in the last day.');
 
-  // 8. Offsite backup trimming recordings under a week old to stay under its ceiling: the ceiling is
-  // too small for how much this home records (the owner decides whether to raise it; it costs money).
-  const t = d.cloud && d.cloud.trimmed;
-  flag('cloudcap', !!(t && now - t.at < 24 * HOUR && now - t.newest < 7 * 24 * HOUR), '☁️ Offsite backup is full: oldest everyday clips are being removed early',
-    `To keep sending new recordings, the backup removed ${t ? t.n : 0} everyday clips (no person, vehicle or doorbell), the newest from ${t && t.newest ? new Date(t.newest).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}. People, vehicles, doorbell and starred recordings are never removed. A higher ceiling keeps everyday clips the full 30 days; that is your call, as it adds to the storage bill.`,
-    '☁️ Offsite backup has room again', 'No early removals in the last day.');
+  // 8. Offsite backup making room: normal while it only drops old copies. Worth saying when it reaches
+  // people under 40 days old or anything else under 4 days: this home records more than fits.
+  const t = d.cloud && d.cloud.trimmed, nw = (t && t.newest) || {};
+  const rest = Math.max(nw.plain || 0, nw.vehicle || 0), days = x => Math.max(1, Math.round((now - x) / (24 * HOUR)));
+  const tight = !!t && now - t.at < 24 * HOUR && (now - (nw.people || 0) < 40 * 24 * HOUR || now - rest < 4 * 24 * HOUR);
+  flag('cloudcap', tight, '☁️ Online backup is holding fewer days than planned',
+    `${t && t.onDrive ? 'Nothing is lost: every recording it let go is on your drive. ' : ''}Busy days filled the online copy, so it now goes back about ${tight ? (now - (nw.people || 0) < 40 * 24 * HOUR ? days(nw.people) + ' days for people' : days(rest) + ' days for vehicles and everyday clips') : ''}. New recordings are still being sent, and the cost has not changed.`,
+    '☁️ Online backup is back to its normal length', 'Nothing recent was let go in the last day.');
 
   // 9. Efficiency: the app itself using a lot of memory (leaks show up as steady growth).
   flag('memory', d.rssMB > 1500, `🧠 Home security app is using ${d.rssMB} MB of memory`,

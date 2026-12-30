@@ -1,8 +1,9 @@
 // Offsite backup to an S3-compatible bucket (Cloudflare R2, Backblaze B2, AWS S3...), first in line:
 // every clip is sent the moment it lands on this computer, before labelling and before the
 // archive drive, so a stolen or burnt computer never takes unsent clips with it.
-//  - recent/<id>.hce : every clip, removed after RECENT_DAYS
-//  - keep/<id>.hce   : person / vehicle / doorbell clips, removed after KEEP_DAYS
+//  - recent/<id>.hce : every clip, removed after RECENT_DAYS once the external drive holds it
+//  - keep/<id>.hce   : person / doorbell clips, removed after KEEP_DAYS once the drive holds them
+//    (which copies go, and in what order when space is short: cloudkeep.js)
 //  - star/<id>.hce   : starred recordings (stars.js), never removed by age, deleted once unstarred
 //  - thumb/<id>.hce  : each backed-up clip's picture, removed with its last clip copy
 //  - settings/latest.hcs and settings/<date>.hcs : this app's settings and history (the list in
@@ -26,10 +27,10 @@ const DIR = process.env.HOMECAM_DIR || path.join(os.homedir(), 'homecam');
 const CONF = path.join(DIR, 'cloud.json');
 const KEYFILE = path.join(DIR, 'cloud-key');
 const LEDGER = path.join(DIR, 'cloud-ledger.json');
-const RECENT_DAYS = +(process.env.HOMECAM_CLOUD_RECENT_DAYS || 30);
-const KEEP_DAYS = +(process.env.HOMECAM_CLOUD_KEEP_DAYS || 365);
+const keeping = require('./cloudkeep');
+const RECENT_DAYS = +(process.env.HOMECAM_CLOUD_RECENT_DAYS || 14);
+const KEEP_DAYS = +(process.env.HOMECAM_CLOUD_KEEP_DAYS || 90);
 const CAP_GB = +(process.env.HOMECAM_CLOUD_CAP_GB || 100);
-const IMPORTANT = ['person', 'vehicle'];
 const SETTINGS_DAYS = 30;
 // What a new computer needs to carry on as before: settings, people and their sign-in links,
 // phones' notification subscriptions, recordings list and history. Not the hub's login
@@ -37,7 +38,7 @@ const SETTINGS_DAYS = 30;
 const SETTINGS_FILES = ['cameras.json', 'chime.json', 'camera-settings.json', 'dashboard-prefs.json', 'dashboard-users.json', '.dashboard-key',
   '.tailscale-api', 'push-vapid.json', 'push-subs.json', 'clips.json', 'events.log', 'alert-history.json', 'outages.json',
   'around.json', 'around-history.json', 'around-places.json', 'around-mail.json', 'around-mail-items.json', 'ring-neighbors.json', 'ring-neighbors-items.json', 'starred.json', 'battery-history.json', 'archive.json',
-  'watchdog.json', 'recap.json', 'tuning.json', 'warm-cameras.json', 'live-times.json', 'perf-history.json', 'brand'];
+  'watchdog.json', 'recap.json', 'tuning.json', 'warm-cameras.json', 'live-times.json', 'perf-history.json', 'cloud-left.json', 'brand'];
 const PENDING = path.join(DIR, 'restore-pending');
 const STATE = path.join(DIR, 'cloud-state.json');   // { settingsHash, settingsAt, kitSavedAt }
 let state = {}; try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch {}
@@ -56,6 +57,11 @@ function key() {
 let ledger = {};
 try { ledger = JSON.parse(fs.readFileSync(LEDGER, 'utf8')); } catch {}
 const saveLedger = () => writeSecret(LEDGER, ledger);
+// Copies taken out of the backup on purpose: { clip id: { at, twin? } }, so they are not sent again and
+// a recording whose visit is held as the camera maker's copy (twin) still plays from the backup.
+const LEFT = path.join(DIR, 'cloud-left.json');
+let left = {}; const readLeft = () => { try { left = JSON.parse(fs.readFileSync(LEFT, 'utf8')) || {}; } catch {} }; readLeft();
+const saveLeft = () => writeSecret(LEFT, left);
 const usedBytes = () => Object.values(ledger).reduce((a, e) => a + e.size, 0);
 
 // ---- S3 signature v4 ----
@@ -168,7 +174,15 @@ async function encrypt(buf, id) {
 
 // ---- queue ----
 let deps = null, busy = false, lastError = null, lastUpload = null, sent = 0, capWarned = false, onCap = null;
-const important = r => r.kind === 'ding' || Object.keys(r.labels || {}).some(k => IMPORTANT.includes(k));
+const important = r => keeping.tierOf(r) === 'people';
+// The external drive holds this recording, whole: same size as the one that was sent.
+const onDrive = (id, bytes) => { try { const f = deps && deps.drivePath && deps.drivePath(id); return !!f && fs.statSync(f).size === bytes; } catch { return false; } };
+const rules = () => ({ restDays: RECENT_DAYS, peopleDays: KEEP_DAYS, onDrive, driveSetUp: !!(deps && deps.driveSetUp && deps.driveSetUp()) });
+// Takes one copy out of the backup. If the service refuses, it stays on the list and is tried again.
+async function leave(k, extra) {
+  await s3('DELETE', k); const id = keeping.clipOf(k); delete ledger[k];
+  if (id && !clipKey(id)) left[id] = { at: Date.now(), ...(extra || {}) };
+}
 
 // Big files go up in 16 MB parts (S3 multipart), each paced and retried on its own (4 tries): one
 // long upload of a 200 MB recording took 15 minutes and the storage service dropped it ("internal
@@ -212,6 +226,7 @@ async function put(id, r, cls) {
   }
   const file = deps.cachedPath(id); if (!fs.existsSync(file)) return;
   const body = await encrypt(await fs.promises.readFile(file), id);
+  if ((usedBytes() + body.length) / 1e9 > CAP_GB) await trim();
   if ((usedBytes() + body.length) / 1e9 > CAP_GB) {
     if (!capWarned) { capWarned = true; if (onCap) onCap(); }
     throw new Error(`cloud backup is at its ${CAP_GB} GB ceiling: new clips are not being sent`);
@@ -223,15 +238,19 @@ async function put(id, r, cls) {
   saveLedger(); sent++; lastUpload = Date.now();
 }
 
-// Removes what has outlived its class (recent after RECENT_DAYS, keep after KEEP_DAYS).
+// Removes what has outlived its age (recordings: cloudkeep.js).
 async function expire() {
   const now = Date.now();
+  const old = keeping.expired(ledger, now, rules());
+  for (const k of old) { await leave(k); if (old.length < 50 || !(old.indexOf(k) % 50)) { saveLedger(); saveLeft(); } }
+  if (old.length) { saveLedger(); saveLeft(); console.log(new Date().toISOString(), 'cloud: removed', old.length, 'copies past their age (the drive keeps them)'); }
+  for (const id of Object.keys(left)) if (now - left[id].at > 400 * 864e5) delete left[id];
   for (const [k, e] of Object.entries(ledger)) {
     if (e.cls === 'share') { if (now < e.exp) continue; }
     else if (e.cls === 'thumb') { const id = k.slice(6, -4); if (ledger['recent/' + id + '.hce'] || ledger['keep/' + id + '.hce'] || ledger['star/' + id + '.hce'] || now - e.at < 864e5) continue; }
     else if (e.cls === 'settings') { if (k === 'settings/latest.hcs' || now - e.at < SETTINGS_DAYS * 864e5) continue; }
     else if (e.cls === 'star') { if (stars.has(k.slice(5, -4))) continue; }   // starred: kept until unstarred
-    else { const days = e.cls === 'keep' ? KEEP_DAYS : RECENT_DAYS; if (now - e.at < days * 864e5) continue; }
+    else continue;
     await s3('DELETE', k); delete ledger[k]; saveLedger();
   }
   if (usedBytes() / 1e9 < CAP_GB * 0.95) capWarned = false;
@@ -248,20 +267,80 @@ async function dedupe() {
   }
   if (n) { saveLedger(); console.log(new Date().toISOString(), 'cloud: removed', n, 'duplicate 30-day copies'); }
 }
-// Near the ceiling (over 90%), the oldest 30-day copies of everyday clips go first, down to 85%,
-// so new recordings are always sent. Long-term (people, vehicles, doorbell) and starred copies are
-// never trimmed. Kept in status (trimmed) for the self-checks: trimming clips under a week old
-// means the ceiling is too small for this home.
+// One copy per visit: our own recording goes when the camera maker's covers all of it.
+async function oneEach() {
+  const c = keeping.covered(ledger, deps.clips(), Date.now(), rules()); let n = 0, gb = 0;
+  for (const x of c) {
+    if (!x.with.every(k => ledger[k])) continue;
+    const size = ledger[x.key].size; await leave(x.key, { twin: x.twin }); n++; gb += size / 1e9;
+    for (const k of x.with) if (x.tier === 'vehicle') ledger[k].standsFor = 'vehicle';
+    if (n % 50 === 0) { saveLedger(); saveLeft(); }
+  }
+  if (n) { saveLedger(); saveLeft(); console.log(new Date().toISOString(), 'cloud: removed', n, 'second copies of a visit,', gb.toFixed(1), 'GB'); }
+}
+// Near the ceiling (over 90%), room is made down to 85%, oldest and least important first
+// (cloudkeep.js), so new recordings are always sent. Kept in status (trimmed) for the self-checks,
+// which speak up only when it reaches recordings the backup should still have.
 let trimmed = null;
 async function trim() {
+  const over = usedBytes() - CAP_GB * 0.85e9;
   if (usedBytes() / 1e9 < CAP_GB * 0.9) return;
-  const old = Object.entries(ledger).filter(([k, e]) => e.cls === 'recent').sort((a, b) => (a[1].start || a[1].at) - (b[1].start || b[1].at));
-  let n = 0, newest = 0;
-  for (const [k, e] of old) {
-    if (usedBytes() / 1e9 < CAP_GB * 0.85) break;
-    await s3('DELETE', k).catch(() => {}); delete ledger[k]; n++; newest = Math.max(newest, e.start || e.at);
+  const go = keeping.toTrim(ledger, Date.now(), over, rules()), t = { n: 0, at: Date.now(), newest: {}, onDrive: rules().driveSetUp };
+  for (const x of go) {
+    if (!ledger[x.key]) continue;
+    await leave(x.key); t.n++; t.newest[x.tier] = Math.max(t.newest[x.tier] || 0, x.start);
+    if (t.n % 50 === 0) { saveLedger(); saveLeft(); }
   }
-  if (n) { saveLedger(); trimmed = { n, at: Date.now(), newest }; capWarned = false; console.log(new Date().toISOString(), 'cloud: trimmed', n, 'oldest 30-day copies to stay under', CAP_GB, 'GB'); }
+  if (t.n) { saveLedger(); saveLeft(); trimmed = t; capWarned = false; console.log(new Date().toISOString(), 'cloud: removed', t.n, 'oldest copies to stay under', CAP_GB, 'GB'); }
+}
+
+// ---- smaller copies ----
+// A day after a recording went out at full size, its copy is replaced with a smaller one (same picture
+// size, SMALL_KBPS; the drive keeps the original). H.264, so it plays everywhere. One at a time, low
+// priority, and only while nothing is recording or being watched. The new file must be the same length
+// and look the same (a picture comparison over 4 seconds from its middle), or the full one stays.
+const SMALL_KBPS = +(process.env.HOMECAM_CLOUD_SMALL_KBPS || 1500);
+let shrinking = null, shrunk = { n: 0, savedGB: 0, kept: 0 };
+const quiet = () => Date.now() >= watchingUntil && deps.idle();
+const run = (cmd, args, ms) => new Promise(res => {
+  const p = require('child_process').spawn('nice', ['-n', '15', cmd, '-hide_banner', '-nostdin', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let err = ''; p.stderr.on('data', d => { err = (err + d).slice(-20000); });
+  // a recording or a viewer always comes first: stop, and try this one again later
+  const t = setTimeout(() => p.kill('SIGKILL'), ms), w = setInterval(() => { if (!quiet()) p.kill('SIGKILL'); }, 1000);
+  const end = r => { clearTimeout(t); clearInterval(w); res(r); };
+  p.on('error', e => end({ code: -1, err: e.message })); p.on('close', code => end({ code, err}));
+});
+const seconds = t => { const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(t); return m ? m[1] * 3600 + m[2] * 60 + +m[3] : 0; };
+async function makeSmall(src, out) {
+  const ff = await deps.ffmpeg(), secs = seconds((await run(ff, ['-i', src], 30e3)).err);
+  if (!secs) return 'length unknown';
+  const r = await run(ff, ['-loglevel', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a?', '-c:v', process.env.HOMECAM_LIVE_ENCODER || 'h264_videotoolbox',
+    '-b:v', SMALL_KBPS + 'k', '-g', '100', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', out], Math.max(120e3, secs * 3000));
+  if (r.code !== 0) return 'encoder: ' + r.err.trim().slice(-120);
+  const got = seconds((await run(ff, ['-i', out], 30e3)).err);
+  if (Math.abs(got - secs) > Math.max(1, secs * 0.01)) return `length ${got}s, not ${secs}s`;
+  if (fs.statSync(out).size > fs.statSync(src).size * 0.85) return 'no smaller';
+  const at = String(Math.max(0, secs / 2 - 2));
+  const q = await run(ff, ['-ss', at, '-t', '4', '-i', out, '-ss', at, '-t', '4', '-i', src, '-lavfi', '[0:v]settb=AVTB,setpts=PTS-STARTPTS[a];[1:v]settb=AVTB,setpts=PTS-STARTPTS[b];[a][b]ssim', '-an', '-f', 'null', '-'], 120e3);
+  const like = +((/All:([\d.]+)/.exec(q.err) || [])[1] || 0);
+  return like >= 0.95 ? null : 'picture match ' + like;
+}
+async function shrink() {
+  if (shrinking || !deps || !deps.ffmpeg || !deps.idle || override || !conf()) return;
+  if (busy || !quiet() || os.loadavg()[0] > os.cpus().length) return;
+  const x = keeping.toShrink(ledger, Date.now(), { ...rules(), kbps: SMALL_KBPS * 1.35 }); if (!x) return;
+  shrinking = x.id; const out = path.join(DIR, 'cloud-small.mp4');
+  try {
+    const src = deps.drivePath(x.id), why = await makeSmall(src, out), e = ledger[x.k];
+    if (!e) return;
+    if (why && !quiet()) return;   // gave way
+    if (why) { e.small = -1; shrunk.kept++; saveLedger(); if (why !== 'no smaller') console.log(new Date().toISOString(), 'cloud: full-size copy kept', x.k, why); return; }
+    const body = await encrypt(await fs.promises.readFile(out), x.id);
+    if (body.length > MULTI_OVER) await bigPut(x.k, body); else await s3('PUT', x.k, body, Math.round(Math.min(30 * 60e3, Math.max(120e3, body.length / 150))), null, true);
+    if (ledger[x.k] !== e) { if (!ledger[x.k]) await s3('DELETE', x.k); return; }   // removed meanwhile
+    shrunk.n++; shrunk.savedGB += (e.size - body.length) / 1e9; e.src = e.size - 32; e.size = body.length; e.small = Date.now(); saveLedger();
+  } catch (err) { console.log(new Date().toISOString(), 'cloud: smaller copy failed', x.k, String(err.message || err).slice(0, 140)); await new Promise(r => setTimeout(r, 60e3)); }
+  finally { fs.rmSync(out, { force: true }); shrinking = null; }
 }
 
 let lastExpire = 0, stuckSince = null;
@@ -274,6 +353,7 @@ async function pump() {
     // newest first: the clip that matters most is usually the latest
     const ids = Object.keys(store).sort((a, b) => store[b].start - store[a].start);
     const since = Date.now() - RECENT_DAYS * 864e5;
+    if (keeping.note(ledger, store)) saveLedger();
     // One clip that fails (a dropped connection, a slow moment, the service's own "internal error")
     // no longer holds up the rest: it is retried later (1, 2, 4, then every 5 minutes) while the others
     // carry on. 30 minutes apart once left one clip unsent for an hour after the service had recovered.
@@ -289,8 +369,8 @@ async function pump() {
         if (n === 1 || n % 5 === 0) console.log(new Date().toISOString(), 'cloud: send failed', k, `(try ${n})`, String(e.message || e).slice(0, 160));
       }
     };
-    for (const id of ids) { const r = store[id]; if (r.start > since && !r.live && !ledger['keep/' + id + '.hce']) await one(id, r, 'recent'); }
-    for (const id of ids) { const r = store[id]; if (r.labeled && important(r) && r.start > Date.now() - KEEP_DAYS * 864e5) await one(id, r, 'keep'); }
+    for (const id of ids) { const r = store[id]; if (r.start > since && !r.live && !left[id] && !ledger['keep/' + id + '.hce']) await one(id, r, 'recent'); }
+    for (const id of ids) { const r = store[id]; if (r.labeled && important(r) && !left[id] && r.start > Date.now() - KEEP_DAYS * 864e5) await one(id, r, 'keep'); }
     // starred: their own folder, so no age rule (the app's or a bucket lifecycle rule) ever removes them
     for (const id of ids) { const r = store[id]; if (!r.live && stars.has(id)) await one(id, r, 'star'); }
     let thumbs = 0;   // at most 40 a pass, so a first backfill never holds up the next clip
@@ -306,7 +386,7 @@ async function pump() {
     // 30-day copy became unnecessary because a permanent (keep) copy went up. Left in, one such entry
     // showed "Offsite backup is failing" for 1.5 days while every recording was safely sent.
     for (const k of Object.keys(fails)) if (!tried.has(k)) delete fails[k];
-    if (Date.now() - lastExpire > 36e5) { await expire(); lastExpire = Date.now(); }
+    if (Date.now() - lastExpire > 36e5) { keeping.note(ledger, store); await expire(); await oneEach(); lastExpire = Date.now(); }
     await dedupe();
     await trim();
     const worst = Object.values(fails).sort((a, b) => a.first - b.first)[0];
@@ -318,7 +398,7 @@ async function pump() {
 let kickTimer = null;
 function kick() { clearTimeout(kickTimer); kickTimer = setTimeout(pump, 500); }
 
-function start(d, capAlert) { deps = d; onCap = capAlert; setTimeout(pump, 10e3); setInterval(pump, 60e3); }
+function start(d, capAlert) { deps = d; onCap = capAlert; setTimeout(pump, 10e3); setInterval(pump, 60e3); setInterval(shrink, +(process.env.HOMECAM_CLOUD_SMALL_EVERY_MS || 10e3)); }
 
 // Settings from the app (admins). Values are checked by sending a small test object.
 async function configure(c) {
@@ -347,7 +427,7 @@ function status() {
   const c = conf();
   return { configured: !!c, bucket: c ? c.bucket : null, host: c ? new URL(c.endpoint).host.replace(/^[^.]+\./, '…') : null,
     objects: Object.keys(ledger).length, usedGB: +(usedBytes() / 1e9).toFixed(2), capGB: CAP_GB, sent,
-    lastUpload: lastUpload || Object.values(ledger).reduce((m, e) => Math.max(m, e.at || 0), 0) || null, lastError, stuckSince, trimmed, retrying: Object.keys(fails).length, failing: Object.entries(fails).slice(0, 10).map(([k, f]) => ({ k, n: f.n, first: f.first, err: f.err })), busy,
+    lastUpload: lastUpload || Object.values(ledger).reduce((m, e) => Math.max(m, e.at || 0), 0) || null, lastError, stuckSince, trimmed, shrunk: { ...shrunk, savedGB: +shrunk.savedGB.toFixed(2) }, keepDays: { people: KEEP_DAYS, rest: RECENT_DAYS }, retrying: Object.keys(fails).length, failing: Object.entries(fails).slice(0, 10).map(([k, f]) => ({ k, n: f.n, first: f.first, err: f.err })), busy,
     settingsAt: state.settingsAt || null, settingsError: state.settingsError || null, kitSavedAt: state.kitSavedAt || null, restoredAt: state.restoredAt || null };
 }
 const recoveryKey = () => key().toString('base64');
@@ -358,6 +438,7 @@ const recoveryKey = () => key().toString('base64');
 function backedUp(id, r) {
   if (!conf()) return true;
   if (!r || r.live) return true;
+  if (left[id] && !(stars.has(id) && !ledger['star/' + id + '.hce'])) return true;   // taken out on purpose, the drive holds it
   if (r.start > Date.now() - RECENT_DAYS * 864e5 && !ledger['recent/' + id + '.hce'] && !ledger['keep/' + id + '.hce'] && !ledger['star/' + id + '.hce']) return false;
   if (!r.labeled) return false;   // labelling may still mark it important, which adds a long-term copy
   if (important(r) && r.start > Date.now() - KEEP_DAYS * 864e5 && !ledger['keep/' + id + '.hce']) return false;
@@ -392,11 +473,13 @@ async function decrypt(buf, aad) {
   return Buffer.concat(out);
 }
 const clipKey = id => ledger['star/' + id + '.hce'] ? 'star/' + id + '.hce' : ledger['keep/' + id + '.hce'] ? 'keep/' + id + '.hce' : ledger['recent/' + id + '.hce'] ? 'recent/' + id + '.hce' : null;
-const hasClip = id => !!(conf() && clipKey(id));
+const twinOf = id => !clipKey(id) && left[id] && left[id].twin && clipKey(left[id].twin) ? left[id].twin : id;
+const hasClip = id => !!(conf() && clipKey(twinOf(id)));
 // A clip from the cloud as it arrives, so playback starts before the whole file is here:
 // { size, chunks } where chunks yields the opened video; the last step checks the GCM tag and
 // throws if the file was altered (the caller then throws away what it wrote).
 async function clipStream(id) {
+  id = twinOf(id);
   const k = clipKey(id); if (!k || !conf()) return null;
   const r = await s3('GET', k, null, 30 * 60e3);
   const total = +r.headers.get('content-length') || 0; if (total < 33) throw new Error('backup file too small');
@@ -487,7 +570,7 @@ async function restore(text) {
       if (!['recent', 'keep', 'star', 'thumb', 'settings', 'share'].includes(cls)) continue;
       const e = { size: o.size, at: o.at, cls };
       if (cls === 'share') e.exp = o.at + 7 * 864e5;
-      if (cls === 'recent' || cls === 'keep' || cls === 'star') { const r = clips[o.key.slice(cls.length + 1, -4)]; if (r) { e.camera = r.camera; e.start = r.start; } }
+      if (cls === 'recent' || cls === 'keep' || cls === 'star') { const r = clips[o.key.slice(cls.length + 1, -4)]; if (r) { e.camera = r.camera; e.start = r.start; } else if (/^\d{16}$/.test(o.key.slice(cls.length + 1, -4))) e.start = +o.key.slice(cls.length + 1, -7); }
       led[o.key] = e;
     }
     fs.rmSync(PENDING, { recursive: true, force: true }); fs.mkdirSync(PENDING, { recursive: true, mode: 0o700 });
@@ -521,6 +604,7 @@ function applyPending() {
   for (const n of ['cloud.json', 'cloud-ledger.json', 'cloud-key']) place(path.join(PENDING, n), n);
   fs.rmSync(PENDING, { recursive: true, force: true });
   try { ledger = JSON.parse(fs.readFileSync(LEDGER, 'utf8')); } catch {}
+  readLeft();
   Object.assign(state, { restoredAt: Date.now(), kitSavedAt: state.kitSavedAt || Date.now(), settingsHash: null }); saveState();
   console.log(new Date().toISOString(), 'restored from cloud backup; replaced files kept in', path.basename(keep));
   return true;

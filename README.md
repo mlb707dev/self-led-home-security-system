@@ -55,7 +55,7 @@ Video is heavy, constant and private. Serverless and web-hosting platforms are b
 | Software | included | **$0** (open source) |
 | Computer | — | a spare one you already own |
 | Local storage | — | 2 TB SSD, one-time ~$100–150 (optional) |
-| Offsite backup | included | **$0–16/yr** (10 GB free, hard cap at 100 GB) |
+| Offsite backup | included | **$0–16/yr** (10 GB free, hard cap at 100 GB, makes its own room) |
 | Power | — | a laptop at idle draws a few watts |
 
 ## Architecture
@@ -67,7 +67,7 @@ Video is heavy, constant and private. Serverless and web-hosting platforms are b
                 │                                              │
                 ├─ OpenVINO / CoreML labels                    ├─▶ 1. encrypted upload ─▶ S3 storage
                 │   (person · vehicle · animal)                │      (Cloudflare R2, Backblaze B2 or similar;
-                │                                              │       all clips 30 days, important 12 months)
+                │                                              │       people 90 days, the rest 14)
                 ▼                                              └─▶ 2. USB drive (years)
            events log + dashboard
 ```

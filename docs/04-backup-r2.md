@@ -5,7 +5,7 @@ Two layers:
 | Layer | What | How long |
 |---|---|---|
 | Local USB drive (any size; 2 TB is plenty) | every clip, with its thumbnail and labels, plus a nightly copy of settings | years; oldest days roll off when the drive is nearly full |
-| Cloudflare R2, or similar S3-compatible storage (Backblaze B2, Amazon S3, Wasabi) | every clip, sent first; people, vehicles and doorbell presses kept longer | 30 days for everything, 12 months for important events |
+| Cloudflare R2, or similar S3-compatible storage (Backblaze B2, Amazon S3, Wasabi) | every clip, sent first; people and doorbell presses kept longer | 14 days for everything, 90 days for people and doorbell presses |
 
 Without a drive, only the newest clips are kept on the Mac's internal disk (the last 7 days, at most
 10 GB). With the drive plugged in, the internal disk keeps just the last 2 days (at most 2 GB) for
@@ -68,15 +68,18 @@ There is no charge for downloads, the first 10 GB per month is free, and storage
 
 Offsite comes **first**: every clip is sent the moment it lands on the camera computer, before labelling and before the archive drive. If the computer is stolen or burns, the clips are already out.
 
-- `recent/<id>.hce`: every clip, removed after **30 days**.
-- `keep/<id>.hce`: people, vehicles and doorbell presses, removed after **12 months**. Once labels arrive, the storage service copies the clip over from `recent/` itself (nothing is sent again) and the `recent/` copy is removed, so no clip is stored twice.
+- `recent/<id>.hce`: every clip, removed after **14 days**.
+- `keep/<id>.hce`: people and doorbell presses, removed after **90 days**. Once labels arrive, the storage service copies the clip over from `recent/` itself (nothing is sent again) and the `recent/` copy is removed, so no clip is stored twice.
 - `star/<id>.hce`: recordings someone starred (⭐ in the player), kept until they are unstarred, however old.
 - `thumb/<id>.hce`: each backed-up clip's picture for the Activity list, removed with its last clip copy.
 - `settings/latest.hcs` (plus a dated copy kept 30 days): the app's settings, people and their sign-in links, phones' notification subscriptions, Around you, alert and outage history, and the list of recordings. Sent hourly when something changed (or **Back up settings now**). Never the camera hub's own login, since a new hub has its own.
 - **Encrypted on the computer** (AES-256-GCM) before upload, so the provider only stores ciphertext. The key lives on the camera computer. Without it, nobody can open the backups.
 - **Paced, so it never fills your internet upload.** Clips go out at about 2 Mbit/s (`cloudUploadKbps` in [tuning](06-tuning.md)), and at a quarter of that while someone is watching live or playing a recording. Sending at full speed right after motion made live view and playback stall on the phone, and Wi-Fi cameras that also send to their maker's cloud (Ring, for one) dropped their own picture to low resolution. Set it to roughly a third of your measured upload speed.
 - **Big recordings go up in 16 MB pieces**, each retried on its own (4 tries), so one dropped connection doesn't restart a 200 MB upload; an unfinished upload is cleared off the service.
-- **100 GB ceiling.** Over 90% full, the oldest everyday clips (`recent/` only: no person, vehicle or doorbell) are removed from the backup down to 85%, so new recordings always go out. Long-term and starred copies are never removed, and the clips stay on the computer and drive. If that ever removes clips under a week old, the owner is told once: the ceiling is too small for the home (raising it adds to the storage bill).
+- **One copy per visit.** When the camera maker's recording covers a visit from start to end, this computer's own copy of it leaves the backup: the maker's is smaller, starts earlier, and has none of the smears a weak Wi-Fi link leaves. Visits with a person or a doorbell press keep both.
+- **Smaller after a day.** Clips go out at full size first. A day later, any copy over about 2 Mbit/s is replaced with a smaller one (same picture size, H.264, about 1.5 Mbit/s), only after it is checked to be the same length and look the same. This runs one clip at a time, and stops the moment a camera records or someone is watching. The drive keeps the original.
+- **100 GB ceiling that makes its own room.** Over 90% full, the oldest everyday clips go first, then vehicles, then people, down to 85%, so new recordings always go out and the bill cannot grow. Starred copies are never removed. You are told only if it reaches people under 40 days old or anything else under 4 days.
+- **The drive is checked first.** With a drive set up, nothing leaves the backup early unless the drive holds the same recording at the same size. Without a drive, clips keep the longer limits (30 days, people 12 months), and people are never removed to make room.
 - Works with any S3-compatible storage (R2, Backblaze B2, S3). No extra software to install.
 
 Setup: create the bucket and its **Object Read & Write** key as above, then in the app open **☰ → Recordings and backups** and paste the endpoint (for R2: `https://<account id>.r2.cloudflarestorage.com`), bucket name, access key ID and secret. The app sends a test file before saving, and the key is stored only on the camera computer.
@@ -118,7 +121,7 @@ This downloads every recording as `<camera> <date time>.mp4`, and puts the setti
 
 ## Expected cost
 
-For example, a home with about 60 clips a day at ~12 MB makes ~0.7 GB a day. Thirty days of everything is ~20 GB, plus about 16 important clips a day kept for a year (~70 GB at most), so the bucket levels off under the 100 GB ceiling. At the storage price above, that is roughly $1 a month after the free 10 GB, and less with Infrequent Access.
+Measure your own home: clip sizes vary a lot. Several cameras facing a busy street can make 7 to 8 GB a day at full size. One copy per visit and smaller copies bring that to about 3 GB, and the ceiling holds it under 100 GB, which is less than $2 a month at the storage price above (after the free 10 GB).
 
 ## When an upload fails
 

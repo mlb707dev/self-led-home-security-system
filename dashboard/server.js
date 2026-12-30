@@ -1225,7 +1225,9 @@ http.createServer(async (req, res) => {
 // and each camera's own settings (zones, sensitivity, "show") apply before anything is sent.
 const pushContact = () => (selfDNS ? 'https://' + selfDNS : undefined);
 // Offsite backup: sends each clip as soon as it lands (see cloud.js); warns once if the ceiling is reached.
-if (labeler && process.env.HOMECAM_LABELS !== 'readonly') cloud.start({ clips: labeler.clips, cachedPath: labeler.cachedPath, thumbPath: labeler.thumbPath },
+if (labeler && process.env.HOMECAM_LABELS !== 'readonly') cloud.start({ clips: labeler.clips, cachedPath: labeler.cachedPath, thumbPath: labeler.thumbPath,
+  drivePath: archive.find, driveSetUp: () => archive.status().configured,
+  ffmpeg: async () => (await live.connect()).mediaManager.getFFmpegPath(), idle: () => !recorder.recording().length && !(livestream && livestream.streams && livestream.streams().length) },
   () => notify('around', { title: '☁️ Cloud backup is full', body: 'New clips are not being sent offsite. Open Customize to check.', url: '/#/customize', tag: 'cloudfull' }, 'cloudfull', 864e5));
 const NOTE = { started: Date.now(), seen: new Set(), cool: new Map(), aroundReady: false };
 // Alert history: every alert that reached at least one phone, kept 30 days (last 300). A tap on a

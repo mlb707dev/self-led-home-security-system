@@ -89,9 +89,9 @@ computer). Values outside the allowed range are moved to the nearest end of it.
 | Setting | Default | Range | What it does |
 |---|---|---|---|
 | `keepNothingHappenedDays` | 30 | 3-3650 | Days the archive drive keeps recordings where nothing was found (after the three checks in the [backup guide](04-backup-r2.md)). Events are kept as long as the drive allows. |
-| `cloudKeepAllDays` | 30 | 1-365 | Days every clip stays in the offsite backup. |
-| `cloudKeepImportantDays` | 365 | 7-3650 | Days people, vehicles and doorbell presses stay offsite. |
-| `cloudCapGB` | 100 | 1-10000 | Offsite size limit; oldest go first. Keeps the bill predictable. |
+| `cloudKeepAllDays` | 14 | 1-365 | Days every clip stays in the offsite backup, once the drive holds it (30 if it does not). |
+| `cloudKeepImportantDays` | 90 | 7-3650 | Days people and doorbell presses stay offsite, once the drive holds them (365 if it does not). |
+| `cloudCapGB` | 100 | 1-10000 | Offsite size limit; oldest everyday clips go first, people last. Keeps the bill predictable. |
 | `computerCacheDays` / `computerCacheGB` | 7 / 10 | 1-90 / 1-500 | Clips kept on the computer itself when no drive is plugged in. |
 | `computerCacheDaysWithDrive` / `computerCacheGBWithDrive` | 2 / 2 | 1-30 / 1-100 | The same while the drive is plugged in. |
 | `plainMotionMaxMinutes` | 5 | 1-10 | Longest recording when no person is in view. |

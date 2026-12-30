@@ -26,7 +26,7 @@
 5. **Gap backstop.** Compare against the camera maker's event history and fill in anything the live feed missed (for example a camera whose alerts are snoozed).
 6. **Alert rules ✅.** Zones and sensitivity per camera; alert types, cameras, quiet hours and pause per phone. People and animals alert from the live picture within seconds, vehicles once the clip confirms they moved. Local reports are screened, so crime, suspicious activity and danger come through while lost-pet and routine posts do not. Each alert opens its recording, and the alert history keeps 30 days. Still to do: time-based rules such as "person on the porch after 10 pm".
 7. **Dashboard.** A phone-first web app served from the home computer: live tiles, an event timeline with thumbnails, playback and search. You reach it from your phone over Tailscale (or a similar private network), can install it to the home screen, and get push alerts.
-8. **Backup ✅.** Every clip is encrypted and sent offsite first (Cloudflare R2 or similar), then copied to a USB drive; 100 GB cap with an alert. Still to do: shrink uploads with hardware HEVC encoding.
+8. **Backup ✅.** Every clip is encrypted and sent offsite first (Cloudflare R2 or similar), then copied to a USB drive; 100 GB cap that makes its own room (oldest and least important first, only what the drive holds), one copy per visit, and smaller copies after a day.
 9. **Side-by-side period.** Run alongside the existing cloud plan for a few weeks, then switch. While both record, the timeline shows the maker's copy of each event and hides this computer's duplicate; once the plan ends, this computer's clips show on their own.
 
 ## Later
